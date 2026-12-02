@@ -76,6 +76,7 @@ class Uptime
             $site->status !== SiteStatus::Active => __('Site hazır değil'),
             $site->isSuspended() => __('Müşteri askıda'),
             (bool) $site->laravelApp?->maintenance_on => __('Uygulama bakım modunda'),
+            $site->laravelApp?->setup_pending_at !== null => __('Kurulum bekleniyor'),
             default => null,
         };
     }

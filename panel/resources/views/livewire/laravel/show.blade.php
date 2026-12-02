@@ -25,7 +25,11 @@
         <div class="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
             <div class="flex min-w-0 items-center gap-3">
                 <h1 class="truncate font-mono text-[22px] font-semibold tracking-tight">{{ $site->domain }}</h1>
-                <x-status-badge :status="$app->status" />
+                @if ($app->status === LaravelAppStatus::Active && $app->setup_pending_at)
+                    <x-status-badge :status="new \App\Support\Badge(__('Kurulum bekleniyor'), 'info')" />
+                @else
+                    <x-status-badge :status="$app->status" />
+                @endif
                 @if ($app->previewOf)<span class="rounded-full bg-surface-2 px-2 py-0.5 text-2xs font-medium text-muted">{{ __('Önizleme') }}</span>@endif
                 @if ($manage || auth()->user()->is_admin)
                 <div class="relative" x-data="{ open: false }">
@@ -87,6 +91,11 @@
                 <p class="mt-0.5 font-mono text-[12.5px] break-words text-muted">{{ $app->last_error }}</p>
             </div>
         </div>
+    @endif
+
+    {{-- For those who see the site: a link that takes the application over is not for every team member. --}}
+    @if (! $installing && ($app->setup_link !== null || $app->setup_pending_at !== null) && auth()->user()->canSeeSite($site))
+        <livewire:sites.setup-link :app-id="$app->id" :key="'setup-link-'.$app->id" />
     @endif
 
     @if ($installing)

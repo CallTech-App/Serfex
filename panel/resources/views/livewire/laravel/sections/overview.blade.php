@@ -20,6 +20,9 @@
                     <p class="mt-1 font-medium text-muted">{{ __('Bilinmiyor') }}</p>
                 @elseif ($health['ok'] ?? false)
                     <p class="mt-1 font-medium text-ok">{{ $health['status'] }} · {{ $health['ms'] }} ms</p>
+                @elseif ($app->setup_pending_at)
+                    <p class="mt-1 font-medium text-info">{{ __('Kurulum bekleniyor') }}</p>
+                    <p class="text-2xs text-muted">{{ ($health['status'] ?? 0) ? 'HTTP '.$health['status'] : ($health['error'] ?? __('Yanıt yok')) }}</p>
                 @else
                     <p class="mt-1 font-medium text-crit">{{ ($health['status'] ?? 0) ? $health['status'] : ($health['error'] ?? __('Yanıt yok')) }}</p>
                     @if ($health['location'] ?? null)

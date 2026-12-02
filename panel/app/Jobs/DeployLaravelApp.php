@@ -15,6 +15,7 @@ use App\Services\Laravel\AppTemplates;
 use App\Services\Laravel\Backups;
 use App\Services\Laravel\LaravelApps;
 use App\Services\Laravel\Processes;
+use App\Services\Laravel\SetupLinks;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -95,6 +96,9 @@ class DeployLaravelApp implements ShouldQueue
         // log, once its first release is live.
         if ($first && $problem === '' && ! ($result['rolled_back'] ?? false) && $app->template_setup !== null) {
             $problem = (string) app(AppTemplates::class)->runSetup($app, $deployment->run);
+            if ($problem === '' && $app->template?->browser_setup) {
+                $health = $this->afterBrowserSetup($agent, $app->refresh(), $health);
+            }
         }
         if ($app->app_template_id !== null && ! ($result['rolled_back'] ?? false)) {
             $app->template_version = $app->template?->ref_type === 'tag' ? $deployment->ref : ($deployment->commit ? substr($deployment->commit, 0, 7) : $app->template_version);
@@ -161,7 +165,9 @@ class DeployLaravelApp implements ShouldQueue
         if ($problems === []) {
             try {
                 $health = $agent->call('laravel.health', ['domain' => $site->domain, 'path' => $app->health_path], config('serfex.agent.job_timeout'));
-                if (! ($health['ok'] ?? false)) {
+                // A template whose setup ends in a browser is judged after
+                // its setup commands, which have not run yet.
+                if (! ($health['ok'] ?? false) && ! ($app->template_setup !== null && $app->template?->browser_setup)) {
                     $problems[] = __('Sağlık kontrolü başarısız: :reason', ['reason' => ($health['status'] ?? 0) ? 'HTTP '.$health['status'] : ($health['error'] ?? __('yanıt yok'))]);
                 }
             } catch (AgentException $e) {
@@ -170,6 +176,29 @@ class DeployLaravelApp implements ShouldQueue
         }
 
         return implode('; ', $problems);
+    }
+
+    /**
+     * After the setup commands of a template whose setup ends in a
+     * browser: asks the application once more and, when it does not
+     * answer yet, marks it as waiting for that instead of unhealthy.
+     * Returns the health the deployment records.
+     *
+     * @param  array<string, mixed>|null  $health
+     * @return array<string, mixed>|null
+     */
+    private function afterBrowserSetup(AgentClient $agent, LaravelApp $app, ?array $health): ?array
+    {
+        $links = app(SetupLinks::class);
+        try {
+            $health = $agent->call('laravel.health', ['domain' => $app->site->domain, 'path' => $app->health_path, 'once' => true], config('serfex.agent.job_timeout'));
+        } catch (AgentException) {
+            // Judged by the check made when the release went live.
+        }
+        $links->waits($app, $health);
+        $links->mailWhenAsked($app->refresh());
+
+        return $health;
     }
 
     /**
@@ -192,8 +221,10 @@ class DeployLaravelApp implements ShouldQueue
             'env' => (object) ($first ? ($app->install_env ?? []) : []),
             // An application found on the site brings its .env and storage.
             'seed_from' => $app->isManaged() ? '' : $app->path,
-            // The first release is checked once the site serves it.
-            'health' => $first ? null : ['path' => $app->health_path],
+            // The first release is checked once the site serves it. An
+            // application still waiting for its setup in a browser cannot
+            // answer yet: its releases are not judged (or rolled back) by that.
+            'health' => $first || $app->setup_pending_at !== null ? null : ['path' => $app->health_path],
             'rollback' => $app->auto_rollback,
             'keep' => $app->keep_releases,
             // A preview environment pulls with its application's deploy key.

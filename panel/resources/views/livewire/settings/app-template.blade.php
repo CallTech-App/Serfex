@@ -351,6 +351,25 @@
                                     @endif
                                 </div>
                             </div>
+                            <div class="{{ $row }}">
+                                <span class="sm:pt-0.5">{{ __('Tarayıcıda tamamlama') }}</span>
+                                <div class="space-y-2">
+                                    <label class="flex items-center gap-2.5"><input type="checkbox" wire:model.live="browserSetup" class="{{ $check }}">{{ __('Kurulum tarayıcıda tamamlanır') }}</label>
+                                    @if ($browserSetup)
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <label for="t-link-path" class="text-muted">{{ __('Bağlantının yolu şununla başlar') }}</label>
+                                            <input id="t-link-path" wire:model="setupLinkPath" maxlength="200" spellcheck="false" placeholder="/setup" class="h-9 w-44 rounded-md border bg-surface px-3 font-mono text-[13px] outline-none focus:border-accent {{ $errors->has('setupLinkPath') ? 'border-crit' : 'border-line' }}">
+                                            <span class="text-2xs text-muted">{{ __('(isteğe bağlı)') }}</span>
+                                        </div>
+                                        @error('setupLinkPath')<p class="text-[13px] text-crit">{{ $message }}</p>@enderror
+                                        <label class="flex items-center gap-2.5"><input type="checkbox" wire:model="setupLinkMail" class="{{ $check }}">{{ __('Kurulum bitince bağlantıyı müşteriye e-postayla gönder') }}</label>
+                                        <p class="text-2xs text-muted">{{ __('Kurulum komutunun çıktıya yazdığı, siteye ait bağlantı yakalanır: günlükte gizlenir, uygulamanın ve sitenin sayfasında "Kurulumu tamamla" düğmesi olur; sitenin sahibi müşteri de kendi panelinde görür. Çıktıda siteye ait birden çok bağlantı varsa sonuncusu alınır; yalnızca kurulum bağlantısını seçmek için yolunun başını yazın. Başka bir alan adına giden bağlantı hiçbir zaman alınmaz.') }}</p>
+                                        <p class="text-2xs text-muted">{{ __('Uygulama sağlık adresine yanıt verene kadar "Kurulum bekleniyor" görünür: sorun sayılmaz, site için kesinti uyarısı gitmez. Yanıt verince bağlantı silinir; kimse açmazsa :days gün sonra silinir.', ['days' => \App\Services\Laravel\SetupLinks::WAITING_DAYS]) }}</p>
+                                    @else
+                                        <p class="text-2xs text-muted">{{ __('Uygulama, kurulumunun son adımını (ilk yönetici, mağaza bilgileri…) tarayıcıda açılan bir bağlantıyla bitiriyorsa açın.') }}</p>
+                                    @endif
+                                </div>
+                            </div>
                             @if ($package)
                                 <div class="{{ $row }}">
                                     <span class="sm:pt-0.5">{{ __('Güncellemeler') }}</span>
@@ -424,6 +443,8 @@
                                                     {!! $badge('crit', __('Kurulum başarısız')) !!}
                                                 @elseif ($d && in_array($d->status, [DeploymentStatus::Failed, DeploymentStatus::RolledBack], true) && $d->kind === 'deploy')
                                                     {!! $badge('crit', $d->status === DeploymentStatus::RolledBack ? __(':version başarısız · eski sürüme dönüldü', ['version' => $d->ref]) : __('Son güncelleme başarısız')) !!}
+                                                @elseif ($a->setup_pending_at)
+                                                    {!! $badge('info', __('Kurulum bekleniyor')) !!}
                                                 @elseif ($d && $d->status === DeploymentStatus::Unhealthy)
                                                     {!! $badge('warn', __('Sorun var')) !!}
                                                 @elseif ($isBehind)

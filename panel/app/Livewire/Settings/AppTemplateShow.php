@@ -117,6 +117,13 @@ class AppTemplateShow extends Component
     // Kurulum adımları
     public string $setupCommands = '';
 
+    /** The setup ends in a browser, with a link the install prints. */
+    public bool $browserSetup = false;
+
+    public string $setupLinkPath = '';
+
+    public bool $setupLinkMail = false;
+
     public bool $createAdmin = false;
 
     public string $adminCommand = '';
@@ -188,6 +195,9 @@ class AppTemplateShow extends Component
         $this->envTemplate = (string) $t->env_template;
         $this->fields = $t->questions();
         $this->setupCommands = (string) $t->setup_commands;
+        $this->browserSetup = $t->browser_setup;
+        $this->setupLinkPath = (string) $t->setup_link_path;
+        $this->setupLinkMail = $t->setup_link_mail;
         $this->createAdmin = $t->create_admin;
         $this->adminCommand = (string) $t->admin_command;
         $this->migrate = $t->migrate;
@@ -373,13 +383,16 @@ class AppTemplateShow extends Component
 
     public function saveSetup(): void
     {
+        $this->setupLinkPath = trim($this->setupLinkPath);
         $this->validate([
             'setupCommands' => ['nullable', 'max:4000'],
             'adminCommand' => [$this->createAdmin ? 'required' : 'nullable', 'max:1000'],
             'beforeActivate' => ['nullable', 'max:8000'],
             'afterActivate' => ['nullable', 'max:8000'],
+            'setupLinkPath' => ['nullable', 'regex:'.AppTemplate::LINK_PATH_PATTERN],
         ], [
             'adminCommand.required' => __('Yönetici hesabını oluşturan komutu yazın.'),
+            'setupLinkPath.regex' => __('Yol / ile başlamalı; boşluk, ? ve # içermemeli (örnek: /setup).'),
         ]);
         foreach (['setupCommands' => $this->setupCommands, 'adminCommand' => $this->adminCommand] as $field => $text) {
             try {
@@ -405,6 +418,9 @@ class AppTemplateShow extends Component
             'setup_commands' => trim($this->setupCommands) ?: null,
             'create_admin' => $this->createAdmin,
             'admin_command' => trim($this->adminCommand) ?: null,
+            'browser_setup' => $this->browserSetup,
+            'setup_link_path' => $this->browserSetup && $this->setupLinkPath !== '' ? $this->setupLinkPath : null,
+            'setup_link_mail' => $this->browserSetup && $this->setupLinkMail,
             'migrate' => $this->migrate,
             'hooks' => ['before_build' => $t->hookScripts()['before_build'], 'before_activate' => $this->beforeActivate, 'after_activate' => $this->afterActivate],
         ]);

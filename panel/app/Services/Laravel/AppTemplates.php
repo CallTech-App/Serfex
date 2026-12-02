@@ -709,11 +709,22 @@ class AppTemplates
         $problem = null;
         if ($commands !== []) {
             try {
+                // A setup that ends in a browser prints the address for it:
+                // the agent hides it in the log and hands it over.
+                $link = SetupLinks::spec($app);
+                if ($link !== null) {
+                    // A retry starts over: what an earlier attempt printed
+                    // is not the link of this one.
+                    $app->update(['setup_link' => null, 'setup_link_at' => null, 'setup_link_sent_at' => null, 'setup_pending_at' => null]);
+                }
                 $result = $this->agent->call('laravel.setup', $app->agentApp() + [
                     'run' => $run,
                     'commands' => $commands,
                     'redact' => $this->secrets($template, $values),
-                ], config('serfex.agent.deploy_timeout'));
+                ] + ($link !== null ? ['link' => $link] : []), config('serfex.agent.deploy_timeout'));
+                if ($link !== null && is_string($result['link'] ?? null) && $result['link'] !== '') {
+                    app(SetupLinks::class)->keep($app, $result['link']);
+                }
                 if (($result['failed'] ?? -1) >= 0) {
                     $failed = $commands[$result['failed']];
                     $problem = __('Kurulum adımı başarısız: :command', ['command' => CommandLine::prefix($failed['tool']).' '.($failed['args'][0] ?? '')]);
@@ -931,6 +942,10 @@ class AppTemplates
             'customers_can_install' => false,
             'allow_functions' => false,
             'pg_locale' => is_string($data['pg_locale'] ?? null) && preg_match(AppTemplate::LOCALE_PATTERN, $data['pg_locale']) ? Str::limit($data['pg_locale'], 60, '') : null,
+            'browser_setup' => $bool('browser_setup', false),
+            'setup_link_path' => $bool('browser_setup', false) && is_string($data['setup_link_path'] ?? null) && preg_match(AppTemplate::LINK_PATH_PATTERN, $data['setup_link_path']) ? $data['setup_link_path'] : null,
+            // Mailing customers is decided here too.
+            'setup_link_mail' => false,
             'mailbox' => is_string($data['mailbox'] ?? null) && strlen($data['mailbox']) <= 60 && preg_match(MailDomainShow::LOCAL, $data['mailbox']) && ! str_contains($data['mailbox'], '..') ? $data['mailbox'] : null,
             'health_path' => is_string($data['health_path'] ?? null) && str_starts_with($data['health_path'], '/') ? Str::limit($data['health_path'], 200, '') : '/up',
             'version_file' => $string('version_file', 200, 'VERSION'),

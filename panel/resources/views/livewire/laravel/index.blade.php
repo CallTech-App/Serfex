@@ -75,6 +75,8 @@
                             <td class="px-3 py-3 whitespace-nowrap">
                                 @if ($app->status !== LaravelAppStatus::Active)
                                     <x-status-badge :status="$app->status" :title="$app->last_error" />
+                                @elseif ($app->setup_pending_at)
+                                    <x-status-badge :status="new \App\Support\Badge(__('Kurulum bekleniyor'), 'info')" />
                                 @elseif ($deploy)
                                     <x-status-badge :status="new \App\Support\Badge(
                                         $deploy->status->isBusy() ? __('Dağıtılıyor') : ($deploy->status->isLive() ? '' : __('Başarısız · ')).\App\Support\When::short($deploy->finished_at ?? $deploy->created_at),

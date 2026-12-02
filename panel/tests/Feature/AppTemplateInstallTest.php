@@ -2,30 +2,39 @@
 
 namespace Tests\Feature;
 
+use App\Enums\DeploymentStatus;
+use App\Enums\LaravelAppStatus;
+use App\Enums\SiteStatus;
+use App\Jobs\DeployLaravelApp;
 use App\Jobs\InstallFromTemplate;
 use App\Jobs\RemoveLaravelApp;
-use App\Enums\SiteStatus;
 use App\Livewire\Settings\AppTemplateShow;
+use App\Livewire\Sites\SetupLink;
 use App\Livewire\Sites\SitePhp;
+use App\Mail\PanelMail;
 use App\Models\AppTemplate;
 use App\Models\Customer;
 use App\Models\Database;
 use App\Models\LaravelApp;
-use App\Models\MailDomain;
 use App\Models\Mailbox;
+use App\Models\MailDomain;
 use App\Models\Package;
 use App\Models\Setting;
 use App\Models\Site;
 use App\Models\User;
-use App\Enums\LaravelAppStatus;
 use App\Services\Agent\AgentClient;
 use App\Services\Agent\AgentException;
 use App\Services\Backups\SiteSnapshot;
 use App\Services\Databases\Databases;
 use App\Services\Laravel\AppTemplates;
+use App\Services\Laravel\LaravelApps;
+use App\Services\Laravel\SetupLinks;
 use App\Services\Mail\MailPassword;
 use App\Services\Mail\MailSettings;
+use App\Services\Settings\OutgoingMail;
+use App\Services\Sites\Uptime;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\Support\FakeAgent;
@@ -85,7 +94,7 @@ class AppTemplateInstallTest extends TestCase
     private function site(): Site
     {
         $customer = Customer::factory()->create(['company' => 'Atlas Yayıncılık', 'name' => 'Selin Kaya', 'email' => 'selin@atlas.example']);
-        $site = Site::factory()->create(['domain' => 'kitapkosesi.com']);
+        $site = Site::factory()->create(['domain' => 'kitapkosesi.com', 'aliases' => ['www.kitapkosesi.com']]);
         $site->systemUser->update(['name' => 'magaza', 'customer_id' => $customer->id]);
 
         return $site->fresh();
@@ -430,5 +439,304 @@ class AppTemplateInstallTest extends TestCase
             ->set('openMailbox', false)
             ->call('saveGeneral');
         $this->assertNull($template->fresh()->mailbox);
+    }
+
+    /**
+     * The application answers 503 until its setup is finished in a
+     * browser, and its installer printed the link for that.
+     */
+    private function waitingForTheBrowser(string $link = 'https://kitapkosesi.com/setup/4f9a1c7e2b'): void
+    {
+        $this->agent->answers['laravel.setup'] = ['failed' => -1, 'exit_code' => 0, 'millis' => 900, 'link' => $link];
+        $this->agent->answers['laravel.health'] = ['ok' => false, 'status' => 503, 'ms' => 12];
+    }
+
+    public function test_a_setup_that_ends_in_the_browser_keeps_its_link_and_waits_instead_of_failing(): void
+    {
+        $this->waitingForTheBrowser();
+
+        $app = $this->install($this->template(['browser_setup' => true, 'setup_link_path' => '/setup']));
+
+        // The agent is told which links count: the site's own, under /setup.
+        $this->assertSame(['hosts' => ['kitapkosesi.com', 'www.kitapkosesi.com'], 'prefix' => '/setup'], $this->agent->called('laravel.setup')[0]['link']);
+        $this->assertSame('https://kitapkosesi.com/setup/4f9a1c7e2b', $app->setup_link);
+        $this->assertNotNull($app->setup_pending_at);
+        // The link is not readable in the database.
+        $this->assertStringNotContainsString('4f9a1c7e2b', (string) $app->getRawOriginal('setup_link'));
+
+        // 503 is what "not set up yet" looks like: nothing went wrong.
+        $deployment = $app->deployments()->sole();
+        $this->assertSame(DeploymentStatus::Succeeded, $deployment->status);
+        $this->assertNull($deployment->error);
+        $this->assertSame(503, $deployment->health_status);
+        $this->assertSame(0, LaravelApp::attentionCount());
+        // And nobody is told the site is down.
+        $this->assertSame('Kurulum bekleniyor', app(Uptime::class)->skipped($app->site->fresh()));
+    }
+
+    public function test_a_link_that_does_not_lead_to_the_site_is_not_kept(): void
+    {
+        $this->waitingForTheBrowser('https://baska-site.example/setup/4f9a1c7e2b');
+
+        $app = $this->install($this->template(['browser_setup' => true]));
+
+        $this->assertNull($app->setup_link);
+        // Still waiting: the application says so, and its page points at the site.
+        $this->assertNotNull($app->setup_pending_at);
+
+        $site = $app->site;
+        foreach (['https://kitapkosesi.com.baska.example/setup/x', 'javascript:alert(1)', 'https://selin@kitapkosesi.com/setup/x', 'ftp://kitapkosesi.com/setup/x',
+            'https://kitapkosesi.com/', 'https://kitapkosesi.com', 'https://kitapkosesi.com/setup/"onmouseover="x', 'https://kitapkosesi.com/'.str_repeat('a', 2100)] as $link) {
+            $this->assertFalse(SetupLinks::accepts($site, $link), $link);
+        }
+        $this->assertTrue(SetupLinks::accepts($site, 'http://www.kitapkosesi.com/?setup=4f9a'));
+        // With a path named, only an address under it.
+        $this->assertTrue(SetupLinks::accepts($site, 'https://kitapkosesi.com/setup/4f9a', '/setup'));
+        $this->assertFalse(SetupLinks::accepts($site, 'https://kitapkosesi.com/admin/login', '/setup'));
+    }
+
+    public function test_a_template_whose_setup_ends_on_the_server_is_checked_as_before(): void
+    {
+        $this->waitingForTheBrowser();
+
+        $app = $this->install($this->template());
+
+        $this->assertArrayNotHasKey('link', $this->agent->called('laravel.setup')[0]);
+        $this->assertNull($app->setup_link);
+        $this->assertNull($app->setup_pending_at);
+        $this->assertSame(DeploymentStatus::Unhealthy, $app->deployments()->sole()->status);
+        $this->assertSame(1, LaravelApp::attentionCount());
+    }
+
+    public function test_an_application_that_already_answers_is_not_waiting_but_keeps_its_link_for_a_week(): void
+    {
+        $this->agent->answers['laravel.setup'] = ['failed' => -1, 'exit_code' => 0, 'millis' => 900, 'link' => 'https://kitapkosesi.com/setup/4f9a1c7e2b'];
+
+        $app = $this->install($this->template(['browser_setup' => true]));
+
+        $this->assertNull($app->setup_pending_at);
+        $this->assertNotNull($app->setup_link);
+        $links = app(SetupLinks::class);
+        $this->travel(SetupLinks::ANSWERING_DAYS)->days();
+        $links->check();
+        $this->assertNotNull($app->fresh()->setup_link);
+        $this->travel(2)->hours();
+        $links->check();
+        $this->assertNull($app->fresh()->setup_link);
+    }
+
+    public function test_the_link_goes_and_the_waiting_ends_once_the_application_answers(): void
+    {
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+        $links = app(SetupLinks::class);
+        $this->agent->calls = [];
+
+        // Asked once a minute, one request each time.
+        $this->assertSame(0, $links->check());
+        $this->assertSame([['domain' => 'kitapkosesi.com', 'path' => '/up', 'once' => true]], $this->agent->called('laravel.health'));
+        $this->assertNotNull($app->fresh()->setup_pending_at);
+
+        $this->agent->answers['laravel.health'] = ['ok' => true, 'status' => 200, 'ms' => 31];
+        $this->assertSame(1, $links->check());
+        $app->refresh();
+        $this->assertNull($app->setup_pending_at);
+        $this->assertNull($app->setup_link);
+        $this->assertNull(app(Uptime::class)->skipped($app->site->fresh()));
+    }
+
+    public function test_a_link_nobody_used_is_deleted_after_a_month_while_the_application_keeps_waiting(): void
+    {
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+        $links = app(SetupLinks::class);
+
+        $this->travel(SetupLinks::WAITING_DAYS)->days();
+        $links->check();
+        $this->assertNotNull($app->fresh()->setup_link);
+        $this->travel(2)->hours();
+        $links->check();
+        $this->assertNull($app->fresh()->setup_link);
+        $this->assertNotNull($app->fresh()->setup_pending_at);
+    }
+
+    public function test_the_application_and_the_site_show_the_button_to_the_customer_too(): void
+    {
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+        $site = $app->site;
+
+        $this->get(route('laravel.show', $app))->assertOk()->assertSee('Kurulum bekleniyor')->assertSeeLivewire(SetupLink::class);
+        Livewire::test(SetupLink::class, ['appId' => $app->id])
+            ->assertSee('Kurulumu tamamla')
+            ->assertSeeHtml('href="https://kitapkosesi.com/setup/4f9a1c7e2b"')
+            // Written out, the link shows where it leads and nothing more.
+            ->assertSee('https://kitapkosesi.com/••••••')
+            ->assertSee('selin@atlas.example');
+
+        // The customer, whose package has no Laravel toolkit, on the site's page.
+        $package = Package::factory()->create(['allow_laravel' => false]);
+        $site->customer()->update(['package_id' => $package->id]);
+        $this->actingAs(User::factory()->create(['is_admin' => false, 'customer_id' => $site->customer()->id]));
+        $this->get(route('sites.show', $site))->assertOk()->assertSeeLivewire(SetupLink::class);
+        Livewire::test(SetupLink::class, ['appId' => $app->id])
+            ->assertSee('Kurulumu tamamla')
+            ->assertSeeHtml('href="https://kitapkosesi.com/setup/4f9a1c7e2b"')
+            ->assertDontSee('e-postayla gönder');
+
+        // Somebody else's customer sees nothing of it.
+        $other = Customer::factory()->create();
+        $this->actingAs(User::factory()->create(['is_admin' => false, 'customer_id' => $other->id]));
+        Livewire::test(SetupLink::class, ['appId' => $app->id])->assertDontSee('Kurulumu tamamla')->assertDontSeeHtml('4f9a1c7e2b');
+    }
+
+    public function test_an_administrator_mails_the_link_to_the_customer_and_only_an_administrator(): void
+    {
+        Mail::fake();
+        app(OutgoingMail::class)->save(['mode' => 'smtp', 'host' => 'smtp.ornek.com']);
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+
+        Livewire::test(SetupLink::class, ['appId' => $app->id])->call('send')->assertSee('gönderildi');
+
+        Mail::assertSent(PanelMail::class, fn (PanelMail $m) => $m->hasTo('selin@atlas.example')
+            && str_contains($m->title, 'kitapkosesi.com')
+            && str_contains($m->body, 'https://kitapkosesi.com/setup/4f9a1c7e2b'));
+        $this->assertNotNull($app->fresh()->setup_link_sent_at);
+
+        $this->actingAs(User::factory()->create(['is_admin' => false, 'customer_id' => $app->site->customer()->id]));
+        Livewire::test(SetupLink::class, ['appId' => $app->id])->call('send');
+        Mail::assertSentCount(1);
+    }
+
+    public function test_a_template_can_mail_the_link_as_soon_as_the_install_ends(): void
+    {
+        Mail::fake();
+        app(OutgoingMail::class)->save(['mode' => 'smtp', 'host' => 'smtp.ornek.com']);
+        $this->waitingForTheBrowser();
+
+        $app = $this->install($this->template(['browser_setup' => true, 'setup_link_mail' => true]));
+
+        Mail::assertSent(PanelMail::class, fn (PanelMail $m) => $m->hasTo('selin@atlas.example') && str_contains($m->body, '/setup/4f9a1c7e2b'));
+        $this->assertNotNull($app->setup_link_sent_at);
+    }
+
+    public function test_deleting_the_link_can_be_undone(): void
+    {
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+
+        $page = Livewire::test(SetupLink::class, ['appId' => $app->id])->call('forget');
+        $this->assertNull($app->fresh()->setup_link);
+        $page->assertDontSee('Kurulumu tamamla')->assertSee('Kurulum bekleniyor');
+
+        $undo = collect($page->effects['dispatches'] ?? [])->firstWhere('name', 'toast')['params']['undo'];
+        $page->call($undo['method'], ...$undo['args']);
+        $this->assertSame('https://kitapkosesi.com/setup/4f9a1c7e2b', $app->fresh()->setup_link);
+    }
+
+    public function test_a_link_to_a_name_the_site_no_longer_has_is_neither_shown_nor_mailed(): void
+    {
+        Mail::fake();
+        app(OutgoingMail::class)->save(['mode' => 'smtp', 'host' => 'smtp.ornek.com']);
+        $this->waitingForTheBrowser();
+        $app = $this->install($this->template(['browser_setup' => true]));
+
+        // The site's domain was changed since: the link leads somewhere
+        // that is not this site any more.
+        $app->site->update(['domain' => 'yenikitap.com', 'aliases' => ['www.yenikitap.com']]);
+
+        Livewire::test(SetupLink::class, ['appId' => $app->id])
+            ->assertSee('Kurulum bekleniyor')
+            ->assertDontSee('Kurulumu tamamla')
+            ->assertDontSeeHtml('4f9a1c7e2b')
+            ->assertSee('Siteyi aç')
+            ->call('send');
+        Mail::assertNothingSent();
+        $this->assertNull(SetupLinks::current($app->fresh()));
+
+        // Kept as an alias, the old name still is the site.
+        $app->site->update(['aliases' => ['www.yenikitap.com', 'kitapkosesi.com']]);
+        $this->assertSame('https://kitapkosesi.com/setup/4f9a1c7e2b', SetupLinks::current($app->fresh()));
+        Livewire::test(SetupLink::class, ['appId' => $app->id])->assertSee('Kurulumu tamamla');
+    }
+
+    public function test_a_git_template_runs_its_setup_although_the_application_does_not_answer_yet(): void
+    {
+        $this->waitingForTheBrowser();
+        $this->agent->answers['laravel.deploy'] = ['commit' => '9f2c1ab77d0e', 'release' => '1', 'current' => '1', 'laravel' => '13.4.0'];
+        $template = $this->template(['source' => 'git', 'provider' => 'github', 'repository' => 'ajans/magaza', 'ref_type' => 'branch', 'ref' => 'main',
+            'package_url' => null, 'frontend' => false, 'browser_setup' => true]);
+
+        $app = $this->install($template);
+
+        $this->assertCount(1, $this->agent->called('laravel.setup'));
+        $this->assertSame('https://kitapkosesi.com/setup/4f9a1c7e2b', $app->setup_link);
+        $this->assertNotNull($app->setup_pending_at);
+        $this->assertSame(DeploymentStatus::Succeeded, $app->deployments()->sole()->status);
+
+        // Without the switch a first release that does not answer stops there.
+        $site = Site::factory()->create(['domain' => 'blog.example']);
+        $plain = $this->install($this->template(['name' => 'Blog', 'source' => 'git', 'provider' => 'github', 'repository' => 'ajans/blog', 'ref_type' => 'branch', 'ref' => 'main',
+            'package_url' => null, 'frontend' => false]), [], $site);
+        $this->assertCount(1, $this->agent->called('laravel.setup'));
+        $this->assertSame(DeploymentStatus::Unhealthy, $plain->deployments()->sole()->status);
+    }
+
+    public function test_an_update_of_an_application_that_still_waits_is_not_rolled_back_for_not_answering(): void
+    {
+        $this->waitingForTheBrowser();
+        $this->agent->answers['laravel.deploy'] = ['commit' => '9f2c1ab77d0e', 'release' => '1', 'current' => '1', 'laravel' => '13.4.0'];
+        $app = $this->install($this->template(['source' => 'git', 'provider' => 'github', 'repository' => 'ajans/magaza', 'ref_type' => 'branch', 'ref' => 'main',
+            'package_url' => null, 'frontend' => false, 'browser_setup' => true]));
+        $this->assertNotNull($app->setup_pending_at);
+
+        // The template gets a new version before anybody opened the link:
+        // the application cannot answer yet, so the release is not judged
+        // by its health check (the agent would switch back to the old one).
+        $this->agent->answers['laravel.deploy'] = ['commit' => 'b81d0c2e5a77', 'release' => '2', 'current' => '2', 'laravel' => '13.4.0'];
+        $update = app(LaravelApps::class)->newDeploy($app, null, null);
+        app()->call([new DeployLaravelApp($update), 'handle']);
+
+        $this->assertNull($this->agent->called('laravel.deploy')[1]['health']);
+        $this->assertSame(DeploymentStatus::Succeeded, $update->fresh()->status);
+        $this->assertNotNull($app->fresh()->setup_pending_at);
+
+        // Once the setup is done, releases are checked again.
+        app(SetupLinks::class)->finish($app->fresh());
+        $next = app(LaravelApps::class)->newDeploy($app->fresh(), null, null);
+        app()->call([new DeployLaravelApp($next), 'handle']);
+        $this->assertSame(['path' => '/up'], $this->agent->called('laravel.deploy')[2]['health']);
+    }
+
+    public function test_the_browser_setup_switches_are_saved_with_a_path_that_starts_with_a_slash(): void
+    {
+        $template = $this->template();
+
+        Livewire::test(AppTemplateShow::class, ['template' => $template])
+            ->set('browserSetup', true)
+            ->set('setupLinkPath', 'setup?token=')
+            ->call('saveSetup')
+            ->assertHasErrors('setupLinkPath');
+        Livewire::test(AppTemplateShow::class, ['template' => $template])
+            ->set('browserSetup', true)
+            ->set('setupLinkPath', ' /setup ')
+            ->set('setupLinkMail', true)
+            ->call('saveSetup')
+            ->assertHasNoErrors();
+        $template->refresh();
+        $this->assertSame([true, '/setup', true], [$template->browser_setup, $template->setup_link_path, $template->setup_link_mail]);
+
+        // On another panel mailing customers is decided again.
+        $templates = app(AppTemplates::class);
+        $copy = $templates->import($templates->export($template));
+        $this->assertSame([true, '/setup', false], [$copy->browser_setup, $copy->setup_link_path, $copy->setup_link_mail]);
+
+        Livewire::test(AppTemplateShow::class, ['template' => $template])
+            ->assertSet('browserSetup', true)
+            ->set('browserSetup', false)
+            ->call('saveSetup');
+        $template->refresh();
+        $this->assertSame([false, null, false], [$template->browser_setup, $template->setup_link_path, $template->setup_link_mail]);
     }
 }

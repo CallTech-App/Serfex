@@ -41,6 +41,9 @@ class AppTemplate extends Model
     /** The mailbox a template opens unless it names another. */
     public const DEFAULT_MAILBOX = 'noreply';
 
+    /** The start of the path of a link that finishes a setup: "/setup". */
+    public const LINK_PATH_PATTERN = '~^/[^\s"\'<>?#]{0,199}$~';
+
     protected $hidden = ['env_template'];
 
     protected $attributes = [
