@@ -680,7 +680,12 @@ func registerLaravel(srv *rpc.Server, svc services) {
 	handle(srv, "laravel.health", func(ctx context.Context, q struct {
 		Domain string `json:"domain"`
 		Path   string `json:"path"`
+		// Once asks a single time instead of three.
+		Once bool `json:"once"`
 	}) (any, error) {
+		if q.Once {
+			return l.CheckHealthOnce(ctx, q.Domain, q.Path)
+		}
 		return l.CheckHealth(ctx, q.Domain, q.Path)
 	})
 	handle(srv, "laravel.remove", func(ctx context.Context, p laravel.RemoveSpec) (any, error) { return l.Remove(ctx, p) })

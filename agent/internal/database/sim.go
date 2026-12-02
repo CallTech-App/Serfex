@@ -38,6 +38,8 @@ type simData struct {
 	// ("<database>/<extension>") are the ones columns depend on.
 	Extensions map[string][]string `json:"extensions,omitempty"`
 	InUse      []string            `json:"in_use,omitempty"`
+	// Locales are the ICU locales databases were created with.
+	Locales map[string]string `json:"locales,omitempty"`
 }
 
 func (e *simEngine) file() string {
@@ -137,13 +139,19 @@ func (e *simEngine) maintenance(_ context.Context, on bool) error {
 	return e.save(d)
 }
 
-func (e *simEngine) createDatabase(_ context.Context, name string) error {
+func (e *simEngine) createDatabase(_ context.Context, name, locale string) error {
 	d, err := e.load()
 	if err != nil {
 		return err
 	}
 	if !slices.Contains(d.Databases, name) {
 		d.Databases = append(d.Databases, name)
+		if locale != "" {
+			if d.Locales == nil {
+				d.Locales = map[string]string{}
+			}
+			d.Locales[name] = locale
+		}
 	}
 	return e.save(d)
 }
@@ -154,6 +162,7 @@ func (e *simEngine) dropDatabase(_ context.Context, name string) error {
 		return err
 	}
 	d.Databases = slices.DeleteFunc(d.Databases, func(n string) bool { return n == name })
+	delete(d.Locales, name)
 	return e.save(d)
 }
 

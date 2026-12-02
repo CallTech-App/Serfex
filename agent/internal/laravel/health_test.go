@@ -57,3 +57,28 @@ func TestCheckHealthFollowsThePreferredAddress(t *testing.T) {
 		t.Errorf("other site: %+v", res)
 	}
 }
+
+// An application waiting for its setup is asked every minute, so that
+// check does not repeat itself as a deploy's does.
+func TestCheckHealthOnceAsksOnce(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	saved := healthDial
+	healthDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(srv.URL, "http://"))
+	}
+	defer func() { healthDial = saved }()
+
+	m := &Manager{}
+	res, err := m.CheckHealthOnce(context.Background(), "roifex.com", "/up")
+	if err != nil || res.OK || res.Status != 503 || requests != 1 {
+		t.Fatalf("res %+v, err %v, %d requests", res, err, requests)
+	}
+	if _, err := m.CheckHealthOnce(context.Background(), "roifex.com", "up"); err == nil {
+		t.Error("a path without / was accepted")
+	}
+}

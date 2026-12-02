@@ -79,6 +79,14 @@ class InstallFromTemplate implements ShouldQueue
             return;
         }
         $app->refresh();
+        try {
+            $templates->mailbox($app, $template);
+        } catch (AgentException $e) {
+            $this->fail($app, $deployment, __('Posta kutusu açılamadı: :reason', ['reason' => $e->reason ?: $e->getMessage()]));
+
+            return;
+        }
+        $app->refresh();
         $values = $templates->values($app, $db);
 
         if (! $template->isPackage()) {
@@ -177,6 +185,15 @@ class InstallFromTemplate implements ShouldQueue
             'last_error' => null,
         ])->save();
         $problems = [];
+        if (isset($setup['mail']) && ! filled($template->env_template)) {
+            // The package's installer wrote the .env; the mailbox goes
+            // into it now.
+            try {
+                $templates->writeMailbox($app, $setup['mail']);
+            } catch (AgentException $e) {
+                $problems[] = __('Posta kutusu .env dosyasına yazılamadı: :reason', ['reason' => $e->reason ?: $e->getMessage()]);
+            }
+        }
         try {
             $site->update(['web_root' => $app->webRoot()]);
             $applied = $agent->call('site.apply', $site->agentSpec(), config('serfex.agent.job_timeout'));

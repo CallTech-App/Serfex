@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -175,6 +176,14 @@ func NewManager(h host.Host) *Manager {
 			return demoPackage(), nil
 		}
 		m.Health = func(_ context.Context, domain, path string) HealthResult {
+			// An application installed by its own installer (the
+			// simulator's "…:install") answers 503 until its setup is
+			// finished: here, until the marker is removed.
+			for _, depth := range []string{"*", "*/*", "*/*/*"} {
+				if found, _ := filepath.Glob(h.Path("/home/*/web/" + domain + "/" + depth + "/" + host.SimSetupPending)); len(found) > 0 {
+					return HealthResult{Status: 503, Millis: 12, URL: "https://" + domain + path}
+				}
+			}
 			return HealthResult{OK: true, Status: 200, Millis: 38, URL: "https://" + domain + path}
 		}
 	}

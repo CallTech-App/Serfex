@@ -126,6 +126,9 @@ trait InstallsAppTemplate
         if (in_array($template->database, ['mysql', 'postgresql'], true) && ($refusal = $quotas->refusal($site->customer(), 'databases')) !== null) {
             return $refusal;
         }
+        if (($refusal = AppTemplates::mailboxRefusal($template, $site->customer())) !== null) {
+            return $refusal;
+        }
         if ($template->isPackage() ? ! $template->latest_package && ! $template->package_url : ! $template->repository) {
             return __('Şablonun kaynağı eksik; şablonun sayfasından tamamlayın.');
         }
@@ -195,6 +198,12 @@ trait InstallsAppTemplate
         }
         if ($template->scheduler) {
             $parts[] = __('zamanlayıcı');
+        }
+        if (filled($template->mailbox)) {
+            $parts[] = __('posta kutusu').($site ? ' ('.$template->mailbox.'@'.($site->mailDomain?->name ?? $site->domain).')' : '');
+        }
+        if ($template->allow_functions && ($site === null || $site->customer() !== null)) {
+            $parts[] = __('komut çalıştırma izni');
         }
 
         return implode(', ', $parts);

@@ -180,9 +180,12 @@ type state struct {
 	// Flavor is "mysql" or "mariadb" once Serfex set the MySQL server up.
 	Flavor string `json:"flavor,omitempty"`
 	// Databases maps "<server>/<name>" to the site that uses it.
-	Databases map[string]string    `json:"databases"`
-	Users     map[string]userState `json:"users"`
-	Sessions  []session            `json:"sessions"`
+	Databases map[string]string `json:"databases"`
+	// Locales maps "<server>/<name>" to the ICU locale a PostgreSQL
+	// database was created with, so that a restore creates it the same.
+	Locales  map[string]string    `json:"locales,omitempty"`
+	Users    map[string]userState `json:"users"`
+	Sessions []session            `json:"sessions"`
 	// Manager is the web manager's setup, once done.
 	Manager *ManagerSpec `json:"manager,omitempty"`
 	// WebPorts are the ports serfex-web listens on, the primary first
@@ -198,6 +201,13 @@ type state struct {
 }
 
 func key(server, name string) string { return server + "/" + name }
+
+func (st *state) setLocale(k, locale string) {
+	if st.Locales == nil {
+		st.Locales = map[string]string{}
+	}
+	st.Locales[k] = locale
+}
 
 // Manager runs the database servers. Operations are serialised.
 type Manager struct {

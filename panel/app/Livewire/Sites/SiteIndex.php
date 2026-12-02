@@ -22,6 +22,7 @@ use App\Services\Cloudflare\CloudflareSettings;
 use App\Services\Cloudflare\CloudflareZones;
 use App\Services\Customers\Quotas;
 use App\Services\Dns\Zones;
+use App\Services\Laravel\AppTemplates;
 use App\Services\Php\PhpVersions;
 use App\Services\Sites\SiteCreator;
 use App\Services\Stats\DiskBreakdown;
@@ -310,7 +311,8 @@ class SiteIndex extends Component
             return;
         }
         if ($template !== null && ($refusal = $quotas->refusal($owner, 'laravel_apps')
-            ?? (in_array($template->database, ['mysql', 'postgresql'], true) ? $quotas->refusal($owner, 'databases') : null))) {
+            ?? (in_array($template->database, ['mysql', 'postgresql'], true) ? $quotas->refusal($owner, 'databases') : null)
+            ?? AppTemplates::mailboxRefusal($template, $owner))) {
             $this->agentError = $refusal;
 
             return;

@@ -107,7 +107,7 @@
                     <span class="font-medium">{{ __('Komut çalıştırma') }}</span>
                     <label class="flex max-w-xl items-start gap-2.5">
                         <input type="checkbox" wire:model="allowFunctions" @disabled($busy) class="mt-0.5 size-4 accent-accent">
-                        <span>{{ __('Bu site exec, shell_exec, proc_open gibi fonksiyonları kullanabilsin') }}<span class="mt-0.5 block text-[13px] text-muted">{{ __('Müşteri sitelerinde bu fonksiyonlar kapalıdır. Yalnızca güvendiğiniz ve buna ihtiyaç duyan sitelerde açın.') }}</span></span>
+                        <span>{{ __('Bu site exec, shell_exec, proc_open gibi fonksiyonları kullanabilsin') }}<span class="mt-0.5 block text-[13px] text-muted">{{ __('Müşteri sitelerinde bu fonksiyonlar kapalıdır. Yalnızca güvendiğiniz ve buna ihtiyaç duyan sitelerde açın.') }}</span>@if ($grantedBy)<span class="mt-0.5 block text-[13px] text-muted">{{ __('Bu izin :template şablonuyla geldi; uygulama kaldırılınca geri alınır.', ['template' => $grantedBy]) }}</span>@endif</span>
                     </label>
                 @endif
             </div>

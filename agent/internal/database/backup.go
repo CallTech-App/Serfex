@@ -82,9 +82,11 @@ func (m *Manager) Dump(ctx context.Context, server, name string, w io.Writer) er
 
 // Load replaces a database with the dump read from r: the database is
 // dropped and created again, the dump loaded, and the grants of its users
-// applied again.
-func (m *Manager) Load(ctx context.Context, server, name, site string, r io.Reader) error {
-	spec := DatabaseSpec{Server: server, Name: name, Site: site}
+// applied again. A PostgreSQL database is created with the ICU locale it
+// had; locale names it for one this server does not know yet (a copy, or
+// a restore on another server).
+func (m *Manager) Load(ctx context.Context, server, name, site, locale string, r io.Reader) error {
+	spec := DatabaseSpec{Server: server, Name: name, Site: site, Locale: locale}
 	if err := spec.validate(); err != nil {
 		return err
 	}
@@ -101,10 +103,16 @@ func (m *Manager) Load(ctx context.Context, server, name, site string, r io.Read
 	if err := e.dropDatabase(ctx, name); err != nil {
 		return opError(err)
 	}
-	if err := e.createDatabase(ctx, name); err != nil {
+	if locale == "" {
+		locale = st.Locales[key(server, name)]
+	}
+	if err := e.createDatabase(ctx, name, locale); err != nil {
 		return opError(err)
 	}
 	st.Databases[key(server, name)] = site
+	if locale != "" {
+		st.setLocale(key(server, name), locale)
+	}
 	if err := m.saveState(st); err != nil {
 		return opError(err)
 	}
