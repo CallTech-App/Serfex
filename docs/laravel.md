@@ -221,7 +221,25 @@ The template's page has four tabs:
   (a new MySQL or PostgreSQL database named `<prefix>_<template>`, SQLite, or
   none), front-end build, queue worker, scheduler, update behaviour and who may
   install it. **Customers can install it on their own sites too** is off by
-  default; customers only ever see the name and description.
+  default; customers only ever see the name and description. Three more
+  settings, all off by default, prepare what an application needs before its
+  installer runs:
+  - **ICU locale** (new PostgreSQL database only): the database is created with
+    this locale, `tr-TR`, `en-US` or the language-neutral `und` for example.
+    PostgreSQL itself checks the name; an unknown one stops the install at the
+    database step. Copies of the site and restores from a backup keep it.
+  - **Mailbox**: every install opens a mailbox on the site's domain (`noreply`
+    unless you name another; `noreply2`, `noreply3`… when the name is taken),
+    turns e-mail on for the domain if it was off, and writes the login into
+    `.env` as `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`,
+    `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS`. It counts toward the mailbox limit
+    of the customer's package; an install does not start when the server has no
+    mail server or the package has no room.
+  - **Running commands**: a site installed from the template comes with `exec`,
+    `shell_exec`, `proc_open` and the like allowed. The permission shows on the
+    site's PHP settings, can be turned off there, and is taken back when the
+    application is removed. Sites installed before you turned it on do not
+    change.
 - **Environment (.env)**: lines written on top of `.env.example` at install
   (empty: the application's own installer writes `.env`), and up to 10
   **install questions**: text, secret text or a file (at most 256 KB, written to
@@ -232,7 +250,9 @@ The template's page has four tabs:
   **Create the first administrator** asks for a name and e-mail on the install
   form; Serfex generates the password, shows it once to whoever started the
   install, hides it in the log and forgets it when setup finishes. Git
-  templates also have their deploy hooks and migrations here.
+  templates also have their deploy hooks and migrations here. **Setup is
+  finished in the browser** is for applications whose installer ends with a
+  link (see below).
 - **Sites**: the sites running the template with their version, **Update** for
   one site, **Update all to …** for every site behind (one after the other,
   optionally stopping at the first failure) and **Install on a site**.
@@ -246,11 +266,45 @@ Placeholders work in the `.env` lines and the commands:
 | `{db.connection}`, `{db.host}`, `{db.port}`, `{db.name}`, `{db.user}`, `{db.password}` | The install's database. |
 | `{admin.name}`, `{admin.email}`, `{admin.password}` | The first administrator. |
 | `{ask.KEY}`, `{file.KEY}` | An answer, or the full path of an uploaded file. |
+| `{mail.host}`, `{mail.port}`, `{mail.username}`, `{mail.password}`, `{mail.from}` | The mailbox opened at install; empty when the template opens none. |
 | `{random:N}` | N random letters and digits (8 to 64). |
 
-Database passwords, the administrator's password and secret answers are
-replaced with `••••••` in the install log. Answers are stored encrypted until
-setup has run.
+Database passwords, the administrator's password, the mailbox's password and
+secret answers are replaced with `••••••` in the install log. Answers are
+stored encrypted until setup has run.
+
+**Answers left empty.** When an optional question is not answered (or the
+template opens no mailbox), every command argument that holds its placeholder
+is left out: `--license={file.LICENSE}` is not passed at all, instead of
+arriving as `--license=`. Write the option and its value as one argument
+(`--license={file.LICENSE}`); an option written apart from its value
+(`--license {file.LICENSE}`) stays in the command. In the `.env` lines the
+placeholder becomes an empty value.
+
+**Finishing in the browser.** Some installers end by printing an address where
+the owner creates the first administrator or enters the store's details. With
+**Setup is finished in the browser** on (Setup steps tab):
+
+- The link in the commands' output that leads to the site itself (its domain or
+  one of its aliases) is taken; when there are several, the last one. **The
+  link's path starts with** (`/setup` for example) narrows it down. A link to
+  any other domain is never taken.
+- The install log shows it as `https://example.com/••••••`. The panel keeps the
+  link encrypted and shows it as a **Finish setup** button on the application's
+  page and the site's page; the customer who owns the site sees the same button
+  in their own panel. Administrators can also e-mail it to the customer, by
+  hand or at the end of every install (**E-mail the link to the customer when
+  the install ends**).
+- Until the application answers at its health address it shows as **Waiting
+  for setup** instead of unhealthy: it is not counted as a problem, and no
+  outage alert is sent for the site. Serfex asks once a minute; at the first
+  2xx answer the application becomes active and the link is deleted. A link
+  nobody opened is deleted after 30 days, and one for an application that
+  answered from the start after 7 days. **Delete link** removes it at once.
+- While an application waits, a new release of it is not judged by its health
+  check, so a template update is not rolled back because the application still
+  answers 503. After a site's domain is changed, the button stays only if the
+  old name is still one of the site's names.
 
 **Installing.** Sites → **Add site** → **Application** creates the site, gets
 its certificate and then installs the template; Laravel → **Install Laravel
@@ -265,7 +319,8 @@ back to the previous release when it does not come up.
 
 **Export / Import** moves a template between panels as JSON. The Git account
 and linked sites are left out; the `.env` lines are included. An imported
-template is never open to customers until you say so.
+template is never open to customers, never lets its sites run commands and
+never e-mails setup links until you say so.
 
 Example, a self-updating application installed from its release package
 (setup command on one line):

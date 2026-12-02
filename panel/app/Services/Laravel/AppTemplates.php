@@ -4,17 +4,23 @@ namespace App\Services\Laravel;
 
 use App\Enums\DeploymentStatus;
 use App\Enums\LaravelAppStatus;
+use App\Enums\MailDomainStatus;
 use App\Jobs\InstallFromTemplate;
+use App\Jobs\SyncMailDomain;
 use App\Jobs\UpdateFromTemplate;
+use App\Livewire\Mail\MailDomainShow;
 use App\Models\AppTemplate;
+use App\Models\Customer;
 use App\Models\Database;
 use App\Models\DatabaseUser;
 use App\Models\LaravelApp;
 use App\Models\LaravelDeployment;
+use App\Models\Mailbox;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Agent\AgentClient;
 use App\Services\Agent\AgentException;
+use App\Services\Customers\Quotas;
 use App\Services\Databases\Databases;
 use App\Services\Databases\DatabaseServers;
 use App\Services\Git\Bitbucket;
@@ -24,6 +30,9 @@ use App\Services\Git\GitLab;
 use App\Services\Git\GitProvider;
 use App\Services\Git\GitProviderException;
 use App\Services\Git\GitProviders;
+use App\Services\Mail\MailDomains;
+use App\Services\Mail\MailPassword;
+use App\Services\Mail\MailSettings;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -45,7 +54,11 @@ class AppTemplates
     /** The placeholders an install fills, for the help texts. */
     public const PLACEHOLDERS = ['{site.domain}', '{site.url}', '{site.path}', '{customer.name}', '{customer.email}',
         '{db.connection}', '{db.host}', '{db.port}', '{db.name}', '{db.user}', '{db.password}',
-        '{admin.name}', '{admin.email}', '{admin.password}', '{ask.ANAHTAR}', '{file.ANAHTAR}', '{random:32}'];
+        '{admin.name}', '{admin.email}', '{admin.password}', '{mail.host}', '{mail.port}', '{mail.username}', '{mail.password}', '{mail.from}',
+        '{ask.ANAHTAR}', '{file.ANAHTAR}', '{random:32}'];
+
+    /** The placeholders of the mailbox a template opens. */
+    private const MAIL_VALUES = ['mail.host', 'mail.port', 'mail.username', 'mail.password', 'mail.from'];
 
     /** Minutes the version read from the Git host is kept. */
     public const CHECK_MINUTES = 10;
@@ -312,6 +325,15 @@ class AppTemplates
                 // Applied when the application goes live.
                 $site->update(['php_version' => $template->php_version]);
             }
+            // The template lets its sites run commands: the same switch an
+            // administrator sets on Site → PHP ayarları, applied when the
+            // application goes live. Only a customer's site has them off.
+            $grant = $template->allow_functions && $site->customer() !== null && ! ($site->php_settings['allow_functions'] ?? false);
+            if ($grant) {
+                $settings = ['allow_functions' => true] + ($site->php_settings ?? []);
+                ksort($settings);
+                $site->update(['php_settings' => $settings]);
+            }
             $package = $template->isPackage();
             $app = LaravelApp::create([
                 'site_id' => $site->id,
@@ -329,6 +351,7 @@ class AppTemplates
                 'auto_rollback' => $template->update_rollback,
                 'backup_before_deploy' => $template->update_backup,
                 'app_template_id' => $template->id,
+                'granted_functions' => $grant,
                 'template_setup' => [
                     'answers' => $answers,
                     'files' => array_map(fn (array $f) => ['name' => $f['name'], 'content' => base64_encode($f['content'])], $files),
@@ -385,7 +408,7 @@ class AppTemplates
         }
         $user = Str::limit($name, Databases::MAX_USER, '');
         $password = Databases::password();
-        $database = app(Databases::class)->create($site, $template->database, $name, $user, $password);
+        $database = app(Databases::class)->create($site, $template->database, $name, $user, $password, locale: $template->databaseLocale());
         $connection = $database->connection($user, $password);
         $app->update(['database_id' => $database->id, 'template_setup' => $setup + ['db' => $connection]]);
 
@@ -396,6 +419,79 @@ class AppTemplates
     {
         return Database::withTrashed()->where('server', $server)->where('name', $name)->exists()
             || DatabaseUser::withTrashed()->where('server', $server)->where('name', Str::limit($name, Databases::MAX_USER, ''))->exists();
+    }
+
+    /**
+     * The mailbox the template opens for the application to send with
+     * ("noreply@" the site's domain, "noreply2" when that is taken), once:
+     * a site sends only with a mailbox login. The mail server has it
+     * before this returns, so the setup commands can already send.
+     * Returns its login, or null when the template opens none.
+     *
+     * @return array{mailbox: int, address: string, password: string, host: string, port: string}|null
+     *
+     * @throws AgentException with the reason it could not be opened
+     */
+    public function mailbox(LaravelApp $app, AppTemplate $template): ?array
+    {
+        $setup = $app->template_setup ?? [];
+        if (isset($setup['mail'])) {
+            return $setup['mail'];
+        }
+        if (! filled($template->mailbox)) {
+            return null;
+        }
+        $site = $app->site;
+        if (($refusal = self::mailboxRefusal($template, $site->customer())) !== null) {
+            throw new AgentException($refusal);
+        }
+        $domains = app(MailDomains::class);
+        $settings = app(MailSettings::class);
+        $domain = $site->mailDomain()->first();
+        if ($domain === null || $domain->status === MailDomainStatus::Deleting) {
+            $domain = $domains->enable($domain?->name ?? $site->domain, $site);
+        }
+        $name = $template->mailbox;
+        for ($n = 2; MailDomainShow::nameError($domain, $name) !== null; $n++) {
+            if ($n > 99) {
+                throw new AgentException(__(':address adresi kullanılıyor.', ['address' => $domain->address($template->mailbox)]));
+            }
+            $name = Str::limit($template->mailbox, 61, '').$n;
+        }
+        $password = MailPassword::generate();
+        $mailbox = $domains->createMailbox($domain, $name, $password, $settings->defaultQuotaMb());
+        // Now, rather than when the queue gets to it.
+        app()->call([new SyncMailDomain($domain), 'handle']);
+        $domain->refresh();
+        if ($domain->status === MailDomainStatus::Failed) {
+            $mailbox->forceDelete();
+
+            throw new AgentException((string) $domain->last_error);
+        }
+        $mail = ['mailbox' => $mailbox->id, 'address' => $mailbox->address(), 'password' => $password, 'host' => (string) $settings->hostname(), 'port' => MailEnv::PORT];
+        $app->update(['template_setup' => $setup + ['mail' => $mail]]);
+
+        return $mail;
+    }
+
+    /**
+     * Why an install of $template could not have its mailbox for
+     * $customer (no mail server, a package without e-mail or out of
+     * mailboxes), or null.
+     */
+    public static function mailboxRefusal(AppTemplate $template, ?Customer $customer): ?string
+    {
+        if (! filled($template->mailbox)) {
+            return null;
+        }
+        if (! app(MailSettings::class)->isSetUp()) {
+            return __('Bu şablon kurulumda bir posta kutusu açıyor, ama bu sunucuda posta sunucusu kurulu değil. E-posta sayfasından kurun ya da şablonda posta kutusunu kapatın.');
+        }
+        if ($customer?->package?->allows('mail') === false) {
+            return __('Bu şablon kurulumda bir posta kutusu açıyor, ama müşterinin paketinde e-posta yok.');
+        }
+
+        return app(Quotas::class)->refusal($customer, 'mailboxes');
     }
 
     /**
@@ -424,7 +520,21 @@ class AppTemplates
             'admin.name' => (string) ($setup['admin']['name'] ?? ''),
             'admin.email' => (string) ($setup['admin']['email'] ?? ''),
             'admin.password' => (string) ($setup['admin']['password'] ?? ''),
+            // Empty without a mailbox, like a question nobody answered.
+            'mail.host' => (string) ($setup['mail']['host'] ?? ''),
+            'mail.port' => (string) ($setup['mail']['port'] ?? ''),
+            'mail.username' => (string) ($setup['mail']['address'] ?? ''),
+            'mail.password' => (string) ($setup['mail']['password'] ?? ''),
+            'mail.from' => (string) ($setup['mail']['address'] ?? ''),
         ];
+        // A question nobody answered stands for nothing, rather than
+        // for its own placeholder.
+        foreach ($app->template?->questions() ?? [] as $q) {
+            $values['ask.'.$q['key']] = '';
+            if ($q['type'] === 'file') {
+                $values['file.'.$q['key']] = '';
+            }
+        }
         foreach ($setup['answers'] ?? [] as $key => $answer) {
             $values['ask.'.$key] = (string) $answer;
         }
@@ -473,11 +583,33 @@ class AppTemplates
         if ($app->isPackage()) {
             $env['APP_KEY'] = 'base64:'.base64_encode(random_bytes(32));
         }
+        if ($values['mail.username'] !== '') {
+            $env = [...$env, ...self::mailEnv($values)];
+        }
         foreach (self::parseEnv($template->env_template) as $key => $value) {
             $env[$key] = self::fill($value, $values);
         }
 
         return $env;
+    }
+
+    /**
+     * The .env values that send with the install's mailbox: its login on
+     * port 587 of the mail server, and its address as the sender.
+     *
+     * @param  array<string, string>  $values
+     * @return array<string, string>
+     */
+    private static function mailEnv(array $values): array
+    {
+        return [
+            'MAIL_MAILER' => 'smtp',
+            'MAIL_HOST' => $values['mail.host'],
+            'MAIL_PORT' => $values['mail.port'],
+            'MAIL_USERNAME' => $values['mail.username'],
+            'MAIL_PASSWORD' => $values['mail.password'],
+            'MAIL_FROM_ADDRESS' => $values['mail.from'],
+        ];
     }
 
     /**
@@ -494,10 +626,46 @@ class AppTemplates
             $commands = [...$commands, ...self::parseCommands($template->admin_command)];
         }
 
-        return array_map(fn (array $c) => [
-            'tool' => $c['tool'],
-            'args' => array_map(fn (string $a) => self::fill($a, $values), $c['args']),
-        ], $commands);
+        $names = self::MAIL_VALUES;
+        foreach ($template->questions() as $q) {
+            array_push($names, 'ask.'.$q['key'], 'file.'.$q['key']);
+        }
+        $empty = array_values(array_filter($names, fn (string $name) => ($values[$name] ?? '') === ''));
+        $filled = [];
+        foreach ($commands as $c) {
+            $args = array_map(fn (string $a) => self::fill($a, $values), self::withoutEmpty($c['args'], $empty));
+            if ($args !== []) {
+                $filled[] = ['tool' => $c['tool'], 'args' => $args];
+            }
+        }
+
+        return $filled;
+    }
+
+    /**
+     * $args without the arguments that carry a question left unanswered
+     * or a mailbox the template does not open ($empty: "ask.NOTE",
+     * "file.LICENSE", "mail.from"): "--license={file.LICENSE}" goes as a
+     * whole, since an option with an empty value, or with the placeholder
+     * as its text, is not what the command expects. An option written
+     * apart from its value ("--license {file.LICENSE}") stays: nothing
+     * tells it from a switch such as --force.
+     *
+     * @param  list<string>  $args
+     * @param  list<string>  $empty
+     * @return list<string>
+     */
+    public static function withoutEmpty(array $args, array $empty): array
+    {
+        $kept = [];
+        foreach ($args as $arg) {
+            preg_match_all('/\{((?:ask|file|mail)\.[A-Za-z0-9_]+)\}/', $arg, $m);
+            if (array_intersect($m[1], $empty) === []) {
+                $kept[] = $arg;
+            }
+        }
+
+        return $kept;
     }
 
     /**
@@ -508,7 +676,7 @@ class AppTemplates
      */
     public function secrets(AppTemplate $template, array $values): array
     {
-        $secrets = [$values['db.password'] ?? '', $values['admin.password'] ?? ''];
+        $secrets = [$values['db.password'] ?? '', $values['admin.password'] ?? '', $values['mail.password'] ?? ''];
         foreach ($template->questions() as $q) {
             if ($q['secret']) {
                 $secrets[] = $values['ask.'.$q['key']] ?? '';
@@ -541,11 +709,22 @@ class AppTemplates
         $problem = null;
         if ($commands !== []) {
             try {
+                // A setup that ends in a browser prints the address for it:
+                // the agent hides it in the log and hands it over.
+                $link = SetupLinks::spec($app);
+                if ($link !== null) {
+                    // A retry starts over: what an earlier attempt printed
+                    // is not the link of this one.
+                    $app->update(['setup_link' => null, 'setup_link_at' => null, 'setup_link_sent_at' => null, 'setup_pending_at' => null]);
+                }
                 $result = $this->agent->call('laravel.setup', $app->agentApp() + [
                     'run' => $run,
                     'commands' => $commands,
                     'redact' => $this->secrets($template, $values),
-                ], config('serfex.agent.deploy_timeout'));
+                ] + ($link !== null ? ['link' => $link] : []), config('serfex.agent.deploy_timeout'));
+                if ($link !== null && is_string($result['link'] ?? null) && $result['link'] !== '') {
+                    app(SetupLinks::class)->keep($app, $result['link']);
+                }
                 if (($result['failed'] ?? -1) >= 0) {
                     $failed = $commands[$result['failed']];
                     $problem = __('Kurulum adımı başarısız: :command', ['command' => CommandLine::prefix($failed['tool']).' '.($failed['args'][0] ?? '')]);
@@ -557,6 +736,30 @@ class AppTemplates
         $app->update(['template_setup' => null]);
 
         return $problem;
+    }
+
+    /**
+     * Writes the install's mailbox into the .env a package's own
+     * installer wrote (a package without a .env template), keeping every
+     * other line. Without a .env there is nothing to write into: the
+     * application then takes the mailbox from its setup commands.
+     *
+     * @param  array{mailbox: int, password: string}  $mail
+     *
+     * @throws AgentException
+     */
+    public function writeMailbox(LaravelApp $app, array $mail): void
+    {
+        $mailbox = Mailbox::with('domain')->find($mail['mailbox']);
+        $environments = app(Environments::class);
+        $before = $environments->read($app)['env'];
+        if ($mailbox === null || $before === null) {
+            return;
+        }
+        $after = MailEnv::write($before, app(MailEnv::class)->values($mailbox, $mail['password'], EnvFile::values($before)));
+        if ($after !== $before) {
+            $environments->save($app, $before, $after, null);
+        }
     }
 
     /**
@@ -661,7 +864,8 @@ class AppTemplates
             ...$template->only(['name', 'description', 'source', 'provider', 'repository', 'remote_repository', 'private', 'ref_type', 'ref',
                 'package_asset', 'package_url', 'php_version', 'database', 'frontend', 'package_manager', 'worker', 'scheduler',
                 'env_template', 'fields', 'setup_commands', 'create_admin', 'admin_command', 'migrate', 'hooks',
-                'update_maintenance', 'update_backup', 'update_rollback', 'customers_can_install', 'health_path', 'version_file']),
+                'update_maintenance', 'update_backup', 'update_rollback', 'customers_can_install', 'health_path', 'version_file',
+                'pg_locale', 'allow_functions', 'mailbox', 'browser_setup', 'setup_link_path', 'setup_link_mail']),
         ];
     }
 
@@ -733,8 +937,16 @@ class AppTemplates
             'update_maintenance' => $bool('update_maintenance', true),
             'update_backup' => $bool('update_backup', true),
             'update_rollback' => $bool('update_rollback', true),
-            // Opening a template to customers is a decision made here.
+            // Opening a template to customers is a decision made here,
+            // and so is letting its sites run commands.
             'customers_can_install' => false,
+            'allow_functions' => false,
+            'pg_locale' => is_string($data['pg_locale'] ?? null) && preg_match(AppTemplate::LOCALE_PATTERN, $data['pg_locale']) ? Str::limit($data['pg_locale'], 60, '') : null,
+            'browser_setup' => $bool('browser_setup', false),
+            'setup_link_path' => $bool('browser_setup', false) && is_string($data['setup_link_path'] ?? null) && preg_match(AppTemplate::LINK_PATH_PATTERN, $data['setup_link_path']) ? $data['setup_link_path'] : null,
+            // Mailing customers is decided here too.
+            'setup_link_mail' => false,
+            'mailbox' => is_string($data['mailbox'] ?? null) && strlen($data['mailbox']) <= 60 && preg_match(MailDomainShow::LOCAL, $data['mailbox']) && ! str_contains($data['mailbox'], '..') ? $data['mailbox'] : null,
             'health_path' => is_string($data['health_path'] ?? null) && str_starts_with($data['health_path'], '/') ? Str::limit($data['health_path'], 200, '') : '/up',
             'version_file' => $string('version_file', 200, 'VERSION'),
         ]);

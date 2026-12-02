@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,6 +20,27 @@ type DatabaseSpec struct {
 	// Site is the domain of the site that uses the database, for live
 	// monitoring.
 	Site string `json:"site"`
+	// Locale, for a new PostgreSQL database, is the ICU locale its text
+	// is compared and sorted by ("tr-TR", "en-US", "und"); empty means
+	// the server's own.
+	Locale string `json:"locale,omitempty"`
+}
+
+// localeRe is a BCP 47 language tag, as ICU names its locales.
+var localeRe = regexp.MustCompile(`^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,8}$`)
+
+// ValidateLocale checks an ICU locale for a database on server.
+func ValidateLocale(server, locale string) error {
+	if locale == "" {
+		return nil
+	}
+	if server != PostgreSQL {
+		return invalid("only a PostgreSQL database takes a locale")
+	}
+	if len(locale) > 60 || !localeRe.MatchString(locale) {
+		return invalid("locale must be an ICU locale such as tr-TR, en-US or und")
+	}
+	return nil
 }
 
 func (s DatabaseSpec) validate() error {
@@ -29,6 +51,9 @@ func (s DatabaseSpec) validate() error {
 		if err := hostname.Validate(s.Site); err != nil {
 			return invalid("%s", err.Error())
 		}
+	}
+	if err := ValidateLocale(s.Server, s.Locale); err != nil {
+		return err
 	}
 	return ValidateDatabaseName(s.Name)
 }
@@ -59,14 +84,19 @@ func (m *Manager) CreateDatabase(ctx context.Context, spec DatabaseSpec) (map[st
 	if err != nil {
 		return nil, err
 	}
-	if err := e.createDatabase(ctx, spec.Name); err != nil {
-		return nil, opError(err)
-	}
 	st, err := m.loadState()
 	if err != nil {
 		return nil, opError(err)
 	}
-	st.Databases[key(spec.Server, spec.Name)] = spec.Site
+	if err := e.createDatabase(ctx, spec.Name, spec.Locale); err != nil {
+		return nil, opError(err)
+	}
+	k := key(spec.Server, spec.Name)
+	// One that exists keeps the locale it has.
+	if _, known := st.Databases[k]; !known && spec.Locale != "" {
+		st.setLocale(k, spec.Locale)
+	}
+	st.Databases[k] = spec.Site
 	return map[string]bool{"created": true}, opError(m.saveState(st))
 }
 
@@ -119,6 +149,7 @@ func (m *Manager) DeleteDatabase(ctx context.Context, spec DeleteSpec) (DeleteRe
 		return DeleteResult{}, opError(err)
 	}
 	delete(st.Databases, key(spec.Server, spec.Name))
+	delete(st.Locales, key(spec.Server, spec.Name))
 	var errs []error
 	for _, k := range sortedKeys(st.Users) {
 		u := st.Users[k]

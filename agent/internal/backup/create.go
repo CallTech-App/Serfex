@@ -47,6 +47,10 @@ func (s SiteRef) webDir() string { return s.home() + "/web/" + s.Domain }
 type DatabaseRef struct {
 	Server string `json:"server"`
 	Name   string `json:"name"`
+	// Locale, in a restore, is the ICU locale the PostgreSQL database had
+	// when it was backed up; a server that never had the database creates
+	// it with that.
+	Locale string `json:"locale,omitempty"`
 }
 
 // LaravelSpec is a Laravel application whose database is backed up with

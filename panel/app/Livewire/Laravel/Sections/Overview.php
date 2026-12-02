@@ -4,6 +4,7 @@ namespace App\Livewire\Laravel\Sections;
 
 use App\Services\Laravel\MailEnv;
 use App\Services\Laravel\PhpConstraint;
+use App\Services\Laravel\SetupLinks;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Lazy;
 
@@ -34,6 +35,11 @@ class Overview extends Section
         if ($app !== null) {
             $this->health = $this->agent('laravel.health', ['domain' => $app->site->domain, 'path' => $app->health_path]);
             $this->checkedAt = now()->format('H:i:s');
+            if ($app->setup_pending_at !== null && ($this->health['ok'] ?? false) && ! auth()->user()->isReadOnly()) {
+                // It answers: the setup in the browser is done. (For a
+                // read-only account the watch notices within a minute.)
+                app(SetupLinks::class)->finish($app);
+            }
         }
     }
 

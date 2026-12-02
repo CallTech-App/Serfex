@@ -262,7 +262,7 @@ func (m *Manager) copyDatabase(ctx context.Context, d CopyDatabase, site string)
 		pw.CloseWithError(err)
 		done <- err
 	}()
-	err := m.db.Load(ctx, d.Server, d.To, site, pr)
+	err := m.db.Load(ctx, d.Server, d.To, site, "", pr)
 	pr.CloseWithError(errors.New("the load stopped"))
 	if dumpErr := <-done; dumpErr != nil && err == nil {
 		err = dumpErr

@@ -34,7 +34,7 @@ class MailDomainShow extends Component
     use ChecksMailServer;
 
     /** Mailbox and forwarder names, as the agent accepts them. */
-    private const LOCAL = '/^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/';
+    public const LOCAL = '/^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/';
 
     public int $domainId;
 

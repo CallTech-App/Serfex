@@ -22,6 +22,22 @@ func (m *Manager) CheckHealth(ctx context.Context, domain, path string) (HealthR
 	return m.Health(ctx, domain, path), nil
 }
 
+// CheckHealthOnce is CheckHealth without its retries, for a check that
+// is repeated anyway: an application whose setup is finished in a
+// browser is asked every minute until it answers.
+func (m *Manager) CheckHealthOnce(ctx context.Context, domain, path string) (HealthResult, error) {
+	if err := (Target{Domain: domain, User: "x"}).validate(); err != nil {
+		return HealthResult{}, err
+	}
+	if !strings.HasPrefix(path, "/") || len(path) > 200 || strings.ContainsAny(path, " \r\n#") {
+		return HealthResult{}, invalid("path must start with / (for example /up)")
+	}
+	if m.sim {
+		return m.Health(ctx, domain, path), nil
+	}
+	return healthOnce(ctx, healthClient(domain), "http://"+domain+path), nil
+}
+
 // healthDial connects a health check to this server's own Nginx,
 // whatever the DNS says (tests point it elsewhere).
 var healthDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -45,7 +61,28 @@ func sameSite(domain, host string) bool {
 // address (www or bare), and passes on a 2xx answer. It tries three
 // times over a few seconds: PHP-FPM may still be reloading.
 func checkHealth(ctx context.Context, domain, path string) HealthResult {
-	client := &http.Client{
+	client := healthClient(domain)
+	var res HealthResult
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return res
+			case <-time.After(2 * time.Second):
+			}
+		}
+		res = healthOnce(ctx, client, "http://"+domain+path)
+		if res.OK {
+			return res
+		}
+	}
+	return res
+}
+
+// healthClient asks this server's own Nginx for a site and follows
+// redirects that stay on the site.
+func healthClient(domain string) *http.Client {
+	return &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			DialContext: healthDial,
@@ -62,21 +99,6 @@ func checkHealth(ctx context.Context, domain, path string) HealthResult {
 			return nil
 		},
 	}
-	var res HealthResult
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return res
-			case <-time.After(2 * time.Second):
-			}
-		}
-		res = healthOnce(ctx, client, "http://"+domain+path)
-		if res.OK {
-			return res
-		}
-	}
-	return res
 }
 
 func healthOnce(ctx context.Context, client *http.Client, url string) HealthResult {

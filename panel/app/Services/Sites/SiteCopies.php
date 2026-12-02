@@ -397,7 +397,7 @@ class SiteCopies
             $counterpart = $this->copyOf($copy, $database);
             if ($counterpart === null) {
                 $grants = $database->users->mapWithKeys(fn ($u) => [$u->id => $u->pivot->access])->all();
-                $counterpart = $this->databases->create($copy, $database->server, $this->databaseName($database), null, null, 'all', $grants);
+                $counterpart = $this->databases->create($copy, $database->server, $this->databaseName($database), null, null, 'all', $grants, $database->locale);
                 $counterpart->update(['copy_of_id' => $database->id]);
             }
             $pairs[] = ['server' => $database->server, 'from' => $database->name, 'to' => $counterpart->name];

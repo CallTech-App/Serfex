@@ -77,7 +77,9 @@ class SiteSnapshot
                 'apache_directives' => $site->apache_directives,
             ],
             'account' => ['name' => $site->systemUser->name, 'customer_id' => $site->systemUser->customer_id],
-            'databases' => $databases->map(fn (Database $d) => ['server' => $d->server, 'name' => $d->name])->values()->all(),
+            // A PostgreSQL database's ICU locale goes with it, so that a
+            // server that never had it creates it the same.
+            'databases' => $databases->map(fn (Database $d) => ['server' => $d->server, 'name' => $d->name] + ($d->locale ? ['locale' => $d->locale] : []))->values()->all(),
             'database_users' => $this->users($databases)->map(fn (DatabaseUser $u) => [
                 'server' => $u->server,
                 'name' => $u->name,

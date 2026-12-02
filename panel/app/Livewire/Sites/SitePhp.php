@@ -127,6 +127,11 @@ class SitePhp extends Component
         if (! $this->apply($site, $this->phpVersion, $this->webServer, $settings, $agent, $processes)) {
             return;
         }
+        if (($before[2]['allow_functions'] ?? false) && ! ($settings['allow_functions'] ?? false)) {
+            // Taken back by hand: the permission is no longer the
+            // template's to take back.
+            $app?->update(['granted_functions' => false]);
+        }
         // Workers set by hand are not touched by optimization.
         foreach (['pm' => 'fpm_pm:', 'max_children' => 'fpm_children:'] as $field => $key) {
             if (($settings[$field] ?? null) != ($before[2][$field] ?? null)) {
@@ -192,6 +197,7 @@ class SitePhp extends Component
             'octane' => $site->laravelApp?->processes()->where('kind', 'octane')->where('enabled', true)->exists() ?? false,
             'canEdit' => $this->canEditPhp($site),
             'customerSite' => $site->customer() !== null,
+            'grantedBy' => ($site->php_settings['allow_functions'] ?? false) && $site->laravelApp?->granted_functions ? $site->laravelApp->template?->name : null,
             'memoryCap' => $site->customer()?->package?->max_php_memory_mb,
             'maxChildrenCap' => auth()->user()->is_admin ? 1000 : PhpVersions::CUSTOMER_MAX_CHILDREN,
         ])->title(__('PHP ve Web Sunucusu · :domain · Serfex', ['domain' => $site->domain]));

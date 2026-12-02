@@ -14,6 +14,7 @@ use App\Services\Git\GitAccounts;
 use App\Services\Git\GitProviderException;
 use App\Services\Laravel\AppTemplates;
 use App\Services\Laravel\Processes;
+use App\Services\Laravel\SetupLinks;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Throwable;
@@ -79,6 +80,14 @@ class InstallFromTemplate implements ShouldQueue
             return;
         }
         $app->refresh();
+        try {
+            $templates->mailbox($app, $template);
+        } catch (AgentException $e) {
+            $this->fail($app, $deployment, __('Posta kutusu açılamadı: :reason', ['reason' => $e->reason ?: $e->getMessage()]));
+
+            return;
+        }
+        $app->refresh();
         $values = $templates->values($app, $db);
 
         if (! $template->isPackage()) {
@@ -128,6 +137,7 @@ class InstallFromTemplate implements ShouldQueue
      */
     private function installPackage(AgentClient $agent, AppTemplates $templates, Processes $processes, LaravelApp $app, LaravelDeployment $deployment, array $values): void
     {
+        $links = app(SetupLinks::class);
         $template = $app->template;
         $site = $app->site;
         $deployment->update(['status' => DeploymentStatus::Running, 'started_at' => now()]);
@@ -177,6 +187,15 @@ class InstallFromTemplate implements ShouldQueue
             'last_error' => null,
         ])->save();
         $problems = [];
+        if (isset($setup['mail']) && ! filled($template->env_template)) {
+            // The package's installer wrote the .env; the mailbox goes
+            // into it now.
+            try {
+                $templates->writeMailbox($app, $setup['mail']);
+            } catch (AgentException $e) {
+                $problems[] = __('Posta kutusu .env dosyasına yazılamadı: :reason', ['reason' => $e->reason ?: $e->getMessage()]);
+            }
+        }
         try {
             $site->update(['web_root' => $app->webRoot()]);
             $applied = $agent->call('site.apply', $site->agentSpec(), config('serfex.agent.job_timeout'));
@@ -195,13 +214,16 @@ class InstallFromTemplate implements ShouldQueue
         if ($problems === []) {
             try {
                 $health = $agent->call('laravel.health', ['domain' => $site->domain, 'path' => $app->health_path], config('serfex.agent.job_timeout'));
-                if (! ($health['ok'] ?? false)) {
+                // An application that is finished in a browser does not
+                // answer yet: it waits, it has not failed.
+                if (! ($health['ok'] ?? false) && ! $links->waits($app, $health)) {
                     $problems[] = __('Sağlık kontrolü başarısız: :reason', ['reason' => ($health['status'] ?? 0) ? 'HTTP '.$health['status'] : ($health['error'] ?? __('yanıt yok'))]);
                 }
             } catch (AgentException $e) {
                 $problems[] = __('Sağlık kontrolü yapılamadı: :reason', ['reason' => $e->reason ?: $e->getMessage()]);
             }
         }
+        $links->mailWhenAsked($app->refresh());
         $deployment->update([
             'status' => $problems === [] ? DeploymentStatus::Succeeded : DeploymentStatus::Unhealthy,
             'error' => $problems === [] ? null : implode('; ', $problems),

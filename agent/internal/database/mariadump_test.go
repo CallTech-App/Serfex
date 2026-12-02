@@ -32,7 +32,7 @@ func TestLoadConvertsMariaDBDumpsOnMySQL(t *testing.T) {
 		r := &recorder{Simulator: sim, answer: func(string) string { return "" }}
 		m := NewManager(r)
 		m.engines[MySQL] = &mysqlEngine{h: r}
-		if err := m.Load(context.Background(), MySQL, "shop", "", strings.NewReader(dump)); err != nil {
+		if err := m.Load(context.Background(), MySQL, "shop", "", "", strings.NewReader(dump)); err != nil {
 			t.Fatal(err)
 		}
 		if got := r.scripts[len(r.scripts)-1]; !strings.Contains(got, c.want) {

@@ -78,6 +78,10 @@ type SetupSpec struct {
 	// Redact are values (a password the commands carry) the log shows as
 	// ••••••.
 	Redact []string `json:"redact"`
+	// Link, when set, looks in the commands' output for the address that
+	// finishes the setup in a browser: it is returned and the log shows
+	// it hidden.
+	Link *LinkSpec `json:"link,omitempty"`
 }
 
 // SetupCommand is one command: tool as in RunSpec, with its arguments.
@@ -91,6 +95,8 @@ type SetupResult struct {
 	Failed   int   `json:"failed"`
 	ExitCode int   `json:"exit_code"`
 	Millis   int64 `json:"ms"`
+	// Link is the address SetupSpec.Link asked for, when one was printed.
+	Link string `json:"link,omitempty"`
 }
 
 // VersionSpec names the file an application keeps its version in.
@@ -171,6 +177,11 @@ func (s SetupSpec) validate() error {
 	}
 	if len(s.Commands) == 0 || len(s.Commands) > maxCommands {
 		return invalid("between 1 and %d commands are allowed", maxCommands)
+	}
+	if s.Link != nil {
+		if err := s.Link.validate(); err != nil {
+			return err
+		}
 	}
 	for _, c := range s.Commands {
 		if _, _, err := argv(s.Target, c.Tool, c.Args); err != nil {
@@ -335,6 +346,14 @@ func (m *Manager) Setup(ctx context.Context, spec SetupSpec) (SetupResult, error
 	}
 	defer f.Close()
 	log := &redactor{w: f, secrets: spec.Redact}
+	// What the commands print goes through the link catcher; the command
+	// lines themselves are shown as the template wrote them.
+	var output io.Writer = log
+	var links *linkCatcher
+	if spec.Link != nil {
+		links = &linkCatcher{w: log, spec: *spec.Link}
+		output = links
+	}
 	start := time.Now()
 	res := SetupResult{Failed: -1}
 	fmt.Fprintf(log, "▸ %s\n", i18n.T(ctx, "Kurulum adımları çalışıyor"))
@@ -342,9 +361,13 @@ func (m *Manager) Setup(ctx context.Context, spec SetupSpec) (SetupResult, error
 		name, args, _ := argv(spec.Target, c.Tool, c.Args)
 		fmt.Fprintf(log, "$ %s %s\n", display(c.Tool), strings.Join(quoteArgs(c.Args), " "))
 		cctx, cancel := context.WithTimeout(ctx, runTimeout)
-		_, err := m.h.Run(cctx, m.cmd(spec.Target, spec.dir(), log, name, args...))
+		_, err := m.h.Run(cctx, m.cmd(spec.Target, spec.dir(), output, name, args...))
 		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
 		cancel()
+		if links != nil {
+			_ = links.Flush()
+			res.Link = links.link
+		}
 		if code := host0(err); code != 0 || timedOut {
 			if timedOut {
 				fmt.Fprintf(log, "✗ %s\n", i18n.T(ctx, "%d dakika sınırı aşıldı, komut durduruldu.", int(runTimeout.Minutes())))

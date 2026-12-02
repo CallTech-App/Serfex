@@ -9,6 +9,7 @@ use App\Enums\ZoneStatus;
 use App\Jobs\ProvisionSite;
 use App\Jobs\RestoreBackup;
 use App\Jobs\SyncDnsZone;
+use App\Models\AppTemplate;
 use App\Models\Backup;
 use App\Models\BackupItem;
 use App\Models\BackupRestore;
@@ -228,7 +229,7 @@ class Restores
                     'passphrase' => (string) ($item->backup->passphrase ?? ''),
                     'parts' => $agentParts,
                     'site' => ['domain' => $site->domain, 'user' => $site->systemUser->name],
-                    'databases' => collect($meta['databases'] ?? [])->map(fn ($d) => ['server' => $d['server'], 'name' => $d['name']])->values()->all(),
+                    'databases' => collect($meta['databases'] ?? [])->map(fn ($d) => ['server' => $d['server'], 'name' => $d['name']] + (self::locale($d) !== null ? ['locale' => self::locale($d)] : []))->values()->all(),
                     'database_users' => $users,
                     'laravel' => $app !== null ? [$app->agentApp()] : [],
                 ], config('serfex.agent.server_backup_timeout'));
@@ -386,6 +387,19 @@ class Restores
     }
 
     /**
+     * The ICU locale a backup recorded for a PostgreSQL database, when it
+     * is one the agent would take.
+     *
+     * @param  array<string, mixed>  $database
+     */
+    private static function locale(array $database): ?string
+    {
+        $locale = $database['locale'] ?? null;
+
+        return ($database['server'] ?? '') === 'postgresql' && is_string($locale) && preg_match(AppTemplate::LOCALE_PATTERN, $locale) ? $locale : null;
+    }
+
+    /**
      * Makes sure the panel lists the archive's databases and their users
      * (as they were, with their grants), and returns the users as the
      * agent restores them.
@@ -399,7 +413,7 @@ class Restores
         foreach ($meta['databases'] ?? [] as $d) {
             $database = Database::withTrashed()->where('server', $d['server'])->where('name', $d['name'])->first();
             if ($database === null) {
-                Database::create(['server' => $d['server'], 'name' => $d['name'], 'system_user_id' => $account->id, 'site_id' => $site->id]);
+                Database::create(['server' => $d['server'], 'name' => $d['name'], 'system_user_id' => $account->id, 'site_id' => $site->id, 'locale' => self::locale($d)]);
             } elseif ($database->trashed()) {
                 $database->restore();
                 $database->update(['site_id' => $site->id, 'system_user_id' => $account->id]);

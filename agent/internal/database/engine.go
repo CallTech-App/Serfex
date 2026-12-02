@@ -14,7 +14,7 @@ type engine interface {
 	// version is the running server's version, which also tells whether
 	// it answers.
 	version(ctx context.Context) (string, error)
-	createDatabase(ctx context.Context, name string) error
+	createDatabase(ctx context.Context, name, locale string) error
 	dropDatabase(ctx context.Context, name string) error
 	// dump writes the database as SQL.
 	dump(ctx context.Context, name string, w io.Writer, wrap func(host.Command) host.Command) error

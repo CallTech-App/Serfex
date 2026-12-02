@@ -5,6 +5,7 @@ namespace App\Livewire\Settings;
 use App\Enums\LaravelAppStatus;
 use App\Enums\SiteStatus;
 use App\Livewire\Concerns\InstallsAppTemplate;
+use App\Livewire\Mail\MailDomainShow;
 use App\Models\AppTemplate;
 use App\Models\GitAccount;
 use App\Models\LaravelApp;
@@ -15,6 +16,7 @@ use App\Services\Databases\DatabaseServers;
 use App\Services\Git\GitProviderException;
 use App\Services\Laravel\AppTemplates;
 use App\Services\Laravel\LaravelApps;
+use App\Services\Mail\MailSettings;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -68,6 +70,8 @@ class AppTemplateShow extends Component
 
     public string $database = 'mysql';
 
+    public string $pgLocale = '';
+
     public bool $frontend = true;
 
     public string $packageManager = 'npm';
@@ -83,6 +87,13 @@ class AppTemplateShow extends Component
     public bool $updateRollback = true;
 
     public bool $customersCanInstall = false;
+
+    public bool $allowFunctions = false;
+
+    /** Whether an install opens a mailbox, and the part before its @. */
+    public bool $openMailbox = false;
+
+    public string $mailbox = AppTemplate::DEFAULT_MAILBOX;
 
     public string $healthPath = '/up';
 
@@ -105,6 +116,13 @@ class AppTemplateShow extends Component
 
     // Kurulum adımları
     public string $setupCommands = '';
+
+    /** The setup ends in a browser, with a link the install prints. */
+    public bool $browserSetup = false;
+
+    public string $setupLinkPath = '';
+
+    public bool $setupLinkMail = false;
 
     public bool $createAdmin = false;
 
@@ -160,6 +178,7 @@ class AppTemplateShow extends Component
         $this->packageUrl = (string) $t->package_url;
         $this->phpVersion = (string) $t->php_version;
         $this->database = $t->database;
+        $this->pgLocale = (string) $t->pg_locale;
         $this->frontend = $t->frontend;
         $this->packageManager = $t->package_manager ?: 'npm';
         $this->worker = $t->worker;
@@ -168,11 +187,17 @@ class AppTemplateShow extends Component
         $this->updateBackup = $t->update_backup;
         $this->updateRollback = $t->update_rollback;
         $this->customersCanInstall = $t->customers_can_install;
+        $this->allowFunctions = $t->allow_functions;
+        $this->openMailbox = filled($t->mailbox);
+        $this->mailbox = $t->mailbox ?: AppTemplate::DEFAULT_MAILBOX;
         $this->healthPath = $t->health_path;
         $this->versionFile = $t->version_file;
         $this->envTemplate = (string) $t->env_template;
         $this->fields = $t->questions();
         $this->setupCommands = (string) $t->setup_commands;
+        $this->browserSetup = $t->browser_setup;
+        $this->setupLinkPath = (string) $t->setup_link_path;
+        $this->setupLinkMail = $t->setup_link_mail;
         $this->createAdmin = $t->create_admin;
         $this->adminCommand = (string) $t->admin_command;
         $this->migrate = $t->migrate;
@@ -204,6 +229,9 @@ class AppTemplateShow extends Component
         $package = $t->isPackage();
         $this->name = trim($this->name);
         $this->ref = trim($this->ref);
+        // "tr_TR" is how the same locale is written elsewhere.
+        $this->pgLocale = str_replace('_', '-', trim($this->pgLocale));
+        $this->mailbox = mb_strtolower(trim($this->mailbox));
         $this->validate([
             'name' => ['required', 'max:60', Rule::unique('app_templates', 'name')->ignore($t->id)],
             'description' => ['nullable', 'max:300'],
@@ -214,17 +242,23 @@ class AppTemplateShow extends Component
             'packageUrl' => [$package && $t->package_url ? 'required' : 'nullable', 'max:2048', 'url:https'],
             'phpVersion' => ['nullable', 'regex:/^\d\.\d{1,2}$/'],
             'database' => ['required', Rule::in(array_keys(AppTemplate::DATABASES))],
+            'pgLocale' => ['nullable', 'max:60', 'regex:'.AppTemplate::LOCALE_PATTERN],
+            'mailbox' => [$this->openMailbox ? 'required' : 'nullable', 'max:60', 'regex:'.MailDomainShow::LOCAL, 'not_regex:/\.\./'],
             'packageManager' => [Rule::in(LaravelApps::PACKAGE_MANAGERS)],
             'healthPath' => ['required', 'max:200', 'regex:#^/[A-Za-z0-9._~/?=&%-]*$#'],
             'versionFile' => ['required', 'max:200', 'regex:~^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$~', 'not_regex:~(^|/)\.\.(/|$)~'],
         ], [
             'ref.regex' => __('Dal veya etiket adı geçersiz.'),
             'healthPath.regex' => __('Sağlık adresi / ile başlayan bir yol olmalı.'),
+            'pgLocale.regex' => __('tr-TR, en-US ya da und gibi bir ICU yereli yazın.'),
+            'mailbox.regex' => __('Yalnızca küçük harf, rakam, nokta, tire ve alt çizgi kullanın; harf ya da rakamla başlayıp bitmeli.'),
+            'mailbox.not_regex' => __('Yalnızca küçük harf, rakam, nokta, tire ve alt çizgi kullanın; harf ya da rakamla başlayıp bitmeli.'),
         ], [
             'name' => __('ad'),
             'ref' => $this->refType === 'tag' ? __('etiket') : __('dal'),
             'packageAsset' => __('dosya adı'),
             'packageUrl' => __('paket adresi'),
+            'mailbox' => __('posta kutusu adı'),
             'healthPath' => __('sağlık adresi'),
             'versionFile' => __('sürüm dosyası'),
         ]);
@@ -239,6 +273,7 @@ class AppTemplateShow extends Component
             'package_url' => $package && $t->package_url ? $this->packageUrl : null,
             'php_version' => $this->phpVersion ?: null,
             'database' => $this->database,
+            'pg_locale' => $this->database === 'postgresql' && $this->pgLocale !== '' ? $this->pgLocale : null,
             'frontend' => $this->frontend,
             'package_manager' => $this->packageManager,
             'worker' => $this->worker,
@@ -247,6 +282,8 @@ class AppTemplateShow extends Component
             'update_backup' => $this->updateBackup,
             'update_rollback' => $this->updateRollback,
             'customers_can_install' => $this->customersCanInstall,
+            'allow_functions' => $this->allowFunctions,
+            'mailbox' => $this->openMailbox ? $this->mailbox : null,
             'health_path' => $this->healthPath,
             'version_file' => $this->versionFile,
         ]);
@@ -346,13 +383,16 @@ class AppTemplateShow extends Component
 
     public function saveSetup(): void
     {
+        $this->setupLinkPath = trim($this->setupLinkPath);
         $this->validate([
             'setupCommands' => ['nullable', 'max:4000'],
             'adminCommand' => [$this->createAdmin ? 'required' : 'nullable', 'max:1000'],
             'beforeActivate' => ['nullable', 'max:8000'],
             'afterActivate' => ['nullable', 'max:8000'],
+            'setupLinkPath' => ['nullable', 'regex:'.AppTemplate::LINK_PATH_PATTERN],
         ], [
             'adminCommand.required' => __('Yönetici hesabını oluşturan komutu yazın.'),
+            'setupLinkPath.regex' => __('Yol / ile başlamalı; boşluk, ? ve # içermemeli (örnek: /setup).'),
         ]);
         foreach (['setupCommands' => $this->setupCommands, 'adminCommand' => $this->adminCommand] as $field => $text) {
             try {
@@ -378,6 +418,9 @@ class AppTemplateShow extends Component
             'setup_commands' => trim($this->setupCommands) ?: null,
             'create_admin' => $this->createAdmin,
             'admin_command' => trim($this->adminCommand) ?: null,
+            'browser_setup' => $this->browserSetup,
+            'setup_link_path' => $this->browserSetup && $this->setupLinkPath !== '' ? $this->setupLinkPath : null,
+            'setup_link_mail' => $this->browserSetup && $this->setupLinkMail,
             'migrate' => $this->migrate,
             'hooks' => ['before_build' => $t->hookScripts()['before_build'], 'before_activate' => $this->beforeActivate, 'after_activate' => $this->afterActivate],
         ]);
@@ -536,6 +579,7 @@ class AppTemplateShow extends Component
             'refs' => $refs,
             'accounts' => $this->accountChoices($t),
             'dbServers' => app(DatabaseServers::class)->installed(),
+            'mailReady' => app(MailSettings::class)->isSetUp(),
             'sites' => $this->installing ? $this->freeSites() : collect(),
             'picked' => $this->installing ? $t : null,
             'summary' => $this->installing ? $this->templateSummary($t, $this->siteId ? Site::with('systemUser')->find($this->siteId) : null) : '',

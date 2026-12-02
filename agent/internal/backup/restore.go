@@ -97,7 +97,7 @@ func (s *RestoreSpec) validate() error {
 		}
 	}
 	for _, d := range s.Databases {
-		if err := (database.DatabaseSpec{Server: d.Server, Name: d.Name}).Validate(); err != nil {
+		if err := (database.DatabaseSpec{Server: d.Server, Name: d.Name, Locale: d.Locale}).Validate(); err != nil {
 			return err
 		}
 	}
@@ -364,7 +364,7 @@ func (m *Manager) restoreDatabases(ctx context.Context, spec RestoreSpec, top st
 			return fmt.Errorf("the dump of %s is damaged", d.Name)
 		}
 		fmt.Fprintf(log, "▸ %s\n", i18n.T(ctx, "Veritabanı yükleniyor: %s", d.Name))
-		err = m.db.Load(ctx, d.Server, d.Name, spec.Site.Domain, gz)
+		err = m.db.Load(ctx, d.Server, d.Name, spec.Site.Domain, d.Locale, gz)
 		f.Close()
 		if err != nil {
 			return err

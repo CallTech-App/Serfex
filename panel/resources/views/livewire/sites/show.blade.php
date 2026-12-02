@@ -248,6 +248,10 @@
         </div>
     @endif
 
+    @if ($laravel && ($laravel->setup_link !== null || $laravel->setup_pending_at !== null))
+        <livewire:sites.setup-link :app-id="$laravel->id" :key="'setup-link-'.$laravel->id" />
+    @endif
+
     @if ($site->status === \App\Enums\SiteStatus::Active)
         <livewire:sites.site-uptime :site-id="$site->id" :key="'uptime-'.$site->id" />
     @endif

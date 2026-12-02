@@ -165,6 +165,14 @@
                                     @if (in_array($database, ['mysql', 'postgresql'], true) && ! in_array($database, $dbServers, true))
                                         <p class="text-[13px] text-warn">{{ __('Bu veritabanı sunucusu kurulu değil; kurulumlar başarısız olur. Yazılım Yönetimi\'nden kurun.') }}</p>
                                     @endif
+                                    @if ($database === 'postgresql')
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <label for="t-locale" class="text-muted">{{ __('ICU yereli') }}</label>
+                                            <input id="t-locale" wire:model="pgLocale" maxlength="60" spellcheck="false" placeholder="tr-TR" class="h-9 w-40 rounded-md border bg-surface px-3 font-mono text-[13px] outline-none focus:border-accent {{ $errors->has('pgLocale') ? 'border-crit' : 'border-line' }}">
+                                        </div>
+                                        @error('pgLocale')<p class="text-[13px] text-crit">{{ $message }}</p>@enderror
+                                        <p class="text-2xs text-muted"><x-t text="Veritabanındaki metinler bu yerelin kurallarıyla sıralanır ve karşılaştırılır: :a, :b ya da dilden bağımsız :c. Boş bırakırsanız veritabanı sunucunun kendi yereliyle açılır. Yerel sonradan değiştirilemez; kopyalarda ve yedekten dönüşte korunur."><x-slot:a><span class="font-mono">tr-TR</span></x-slot:a><x-slot:b><span class="font-mono">en-US</span></x-slot:b><x-slot:c><span class="font-mono">und</span></x-slot:c></x-t></p>
+                                    @endif
                                     <p class="text-2xs text-muted">
                                         @if (in_array($database, ['mysql', 'postgresql'], true))
                                             <x-t text="Her siteye kendi veritabanı ve kullanıcısı açılır: :name. Müşterinin paketindeki veritabanı sınırına sayılır."><x-slot:name><span class="font-mono">&lt;{{ __('hesap') }}&gt;_{{ $template->databaseSuffix() }}</span></x-slot:name></x-t>
@@ -191,6 +199,33 @@
                                     @endunless
                                     <label class="flex items-center gap-2.5"><input type="checkbox" wire:model="worker" class="{{ $check }}">{{ __('Kuyruk işçisi çalıştır') }} <span class="text-muted">{{ __('(1 işçi)') }}</span></label>
                                     <label class="flex items-center gap-2.5"><input type="checkbox" wire:model="scheduler" class="{{ $check }}">{{ __('Zamanlayıcıyı çalıştır') }} <span class="font-mono text-muted">schedule:run</span></label>
+                                </div>
+                            </div>
+                            <div class="{{ $row }}">
+                                <span class="sm:pt-0.5">{{ __('Posta kutusu') }}</span>
+                                <div class="space-y-2">
+                                    <label class="flex items-center gap-2.5"><input type="checkbox" wire:model.live="openMailbox" class="{{ $check }}">{{ __('Kurulumda bir posta kutusu aç') }}</label>
+                                    @if ($openMailbox)
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <input wire:model="mailbox" aria-label="{{ __('Posta kutusu adı') }}" maxlength="60" spellcheck="false" autocapitalize="none" class="h-9 w-40 rounded-md border bg-surface px-3 font-mono text-[13px] outline-none focus:border-accent {{ $errors->has('mailbox') ? 'border-crit' : 'border-line' }}">
+                                            <span class="font-mono text-muted">@&lt;{{ __('alan adı') }}&gt;</span>
+                                        </div>
+                                        @error('mailbox')<p class="text-[13px] text-crit">{{ $message }}</p>@enderror
+                                        @unless ($mailReady)
+                                            <p class="text-[13px] text-warn">{{ __('Bu sunucuda posta sunucusu kurulu değil; bu şablonun kurulumları başlamaz. E-posta sayfasından kurun.') }}</p>
+                                        @endunless
+                                    @endif
+                                    <p class="text-2xs text-muted"><x-t text="Siteler yalnızca bir posta kutusuna giriş yaparak e-posta gönderebilir. Açarsanız her kurulumda sitenin alan adında bu posta kutusu açılır (ad kullanılıyorsa sonuna 2, 3… eklenir), girişi uygulamanın .env dosyasına :keys olarak yazılır ve komutlarda :values ile kullanılır. Müşterinin paketindeki posta kutusu sınırına sayılır."><x-slot:keys><span class="font-mono">MAIL_*</span></x-slot:keys><x-slot:values><span class="font-mono">{mail.from}</span>, <span class="font-mono">{mail.username}</span>, <span class="font-mono">{mail.password}</span>, <span class="font-mono">{mail.host}</span>, <span class="font-mono">{mail.port}</span></x-slot:values></x-t></p>
+                                </div>
+                            </div>
+                            <div class="{{ $row }}">
+                                <span class="sm:pt-0.5">{{ __('Komut çalıştırma') }}</span>
+                                <div class="space-y-1.5">
+                                    <label class="flex items-start gap-2.5"><input type="checkbox" wire:model.live="allowFunctions" class="mt-0.5 {{ $check }}"><span>{{ __('Bu şablondan kurulan siteler exec, shell_exec, proc_open gibi fonksiyonları kullanabilsin') }}</span></label>
+                                    <p class="text-2xs text-muted">{{ __('Müşteri sitelerinde bu fonksiyonlar kapalıdır; yönetici site site açar. Açarsanız bu şablondan kurulan site izinle gelir: sitenin PHP ayarlarında görünür, oradan kapatılabilir ve uygulama kaldırılınca geri alınır. Daha önce kurulmuş siteler değişmez.') }}</p>
+                                    @if ($allowFunctions && $customersCanInstall)
+                                        <p class="text-[13px] text-warn">{{ __('Bu şablonu müşteriler de kurabiliyor: kuran her müşterinin sitesi komut çalıştırabilir. Yalnızca güvendiğiniz bir uygulamada açık bırakın.') }}</p>
+                                    @endif
                                 </div>
                             </div>
                             @unless ($package)
@@ -316,6 +351,25 @@
                                     @endif
                                 </div>
                             </div>
+                            <div class="{{ $row }}">
+                                <span class="sm:pt-0.5">{{ __('Tarayıcıda tamamlama') }}</span>
+                                <div class="space-y-2">
+                                    <label class="flex items-center gap-2.5"><input type="checkbox" wire:model.live="browserSetup" class="{{ $check }}">{{ __('Kurulum tarayıcıda tamamlanır') }}</label>
+                                    @if ($browserSetup)
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <label for="t-link-path" class="text-muted">{{ __('Bağlantının yolu şununla başlar') }}</label>
+                                            <input id="t-link-path" wire:model="setupLinkPath" maxlength="200" spellcheck="false" placeholder="/setup" class="h-9 w-44 rounded-md border bg-surface px-3 font-mono text-[13px] outline-none focus:border-accent {{ $errors->has('setupLinkPath') ? 'border-crit' : 'border-line' }}">
+                                            <span class="text-2xs text-muted">{{ __('(isteğe bağlı)') }}</span>
+                                        </div>
+                                        @error('setupLinkPath')<p class="text-[13px] text-crit">{{ $message }}</p>@enderror
+                                        <label class="flex items-center gap-2.5"><input type="checkbox" wire:model="setupLinkMail" class="{{ $check }}">{{ __('Kurulum bitince bağlantıyı müşteriye e-postayla gönder') }}</label>
+                                        <p class="text-2xs text-muted">{{ __('Kurulum komutunun çıktıya yazdığı, siteye ait bağlantı yakalanır: günlükte gizlenir, uygulamanın ve sitenin sayfasında "Kurulumu tamamla" düğmesi olur; sitenin sahibi müşteri de kendi panelinde görür. Çıktıda siteye ait birden çok bağlantı varsa sonuncusu alınır; yalnızca kurulum bağlantısını seçmek için yolunun başını yazın. Başka bir alan adına giden bağlantı hiçbir zaman alınmaz.') }}</p>
+                                        <p class="text-2xs text-muted">{{ __('Uygulama sağlık adresine yanıt verene kadar "Kurulum bekleniyor" görünür: sorun sayılmaz, site için kesinti uyarısı gitmez. Yanıt verince bağlantı silinir; kimse açmazsa :days gün sonra silinir.', ['days' => \App\Services\Laravel\SetupLinks::WAITING_DAYS]) }}</p>
+                                    @else
+                                        <p class="text-2xs text-muted">{{ __('Uygulama, kurulumunun son adımını (ilk yönetici, mağaza bilgileri…) tarayıcıda açılan bir bağlantıyla bitiriyorsa açın.') }}</p>
+                                    @endif
+                                </div>
+                            </div>
                             @if ($package)
                                 <div class="{{ $row }}">
                                     <span class="sm:pt-0.5">{{ __('Güncellemeler') }}</span>
@@ -389,6 +443,8 @@
                                                     {!! $badge('crit', __('Kurulum başarısız')) !!}
                                                 @elseif ($d && in_array($d->status, [DeploymentStatus::Failed, DeploymentStatus::RolledBack], true) && $d->kind === 'deploy')
                                                     {!! $badge('crit', $d->status === DeploymentStatus::RolledBack ? __(':version başarısız · eski sürüme dönüldü', ['version' => $d->ref]) : __('Son güncelleme başarısız')) !!}
+                                                @elseif ($a->setup_pending_at)
+                                                    {!! $badge('info', __('Kurulum bekleniyor')) !!}
                                                 @elseif ($d && $d->status === DeploymentStatus::Unhealthy)
                                                     {!! $badge('warn', __('Sorun var')) !!}
                                                 @elseif ($isBehind)

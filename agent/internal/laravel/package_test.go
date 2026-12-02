@@ -235,3 +235,92 @@ func TestSetupRunsCommandsAndHidesSecrets(t *testing.T) {
 		t.Error("an arbitrary tool was accepted")
 	}
 }
+
+func TestSetupCapturesTheLinkThatFinishesTheSetupInABrowser(t *testing.T) {
+	m, _ := newTest(t)
+	ctx := context.Background()
+	if _, err := m.InstallPackage(ctx, pkgSpec()); err != nil {
+		t.Fatal(err)
+	}
+	app := App{Target: target, Path: "app"}
+	res, err := m.Setup(ctx, SetupSpec{App: app, Run: "install-1", Link: &LinkSpec{Hosts: []string{"api.hizlikargo.app", "www.api.hizlikargo.app"}},
+		Commands: []SetupCommand{{Tool: "artisan", Args: []string{"shop:install", "--url=https://api.hizlikargo.app"}}}})
+	if err != nil || res.Failed != -1 {
+		t.Fatalf("setup = %+v %v", res, err)
+	}
+	if !strings.HasPrefix(res.Link, "https://api.hizlikargo.app/setup/") || len(res.Link) < len("https://api.hizlikargo.app/setup/")+16 {
+		t.Fatalf("link = %q", res.Link)
+	}
+	log, _ := m.ReadRun(target.Domain, "install-1", 0)
+	token := strings.TrimPrefix(res.Link, "https://api.hizlikargo.app/setup/")
+	if strings.Contains(log.Data, token) || !strings.Contains(log.Data, "https://api.hizlikargo.app/••••••") {
+		t.Fatalf("the link is not hidden in the log: %q", log.Data)
+	}
+	// The command line itself is shown as it was written.
+	if !strings.Contains(log.Data, "--url=https://api.hizlikargo.app\n") {
+		t.Fatalf("log = %q", log.Data)
+	}
+
+	// Without Link nothing is captured and the log is left as it is.
+	res, err = m.Setup(ctx, SetupSpec{App: app, Run: "install-2", Commands: []SetupCommand{{Tool: "artisan", Args: []string{"shop:install"}}}})
+	if err != nil || res.Link != "" {
+		t.Fatalf("setup = %+v %v", res, err)
+	}
+	if log, _ := m.ReadRun(target.Domain, "install-2", 0); !strings.Contains(log.Data, "/setup/"+token) {
+		t.Fatalf("log = %q", log.Data)
+	}
+
+	for _, bad := range []LinkSpec{{}, {Hosts: []string{"not a host"}}, {Hosts: []string{"a.example"}, Prefix: "setup"}, {Hosts: []string{"a.example"}, Prefix: "/set up"}} {
+		if _, err := m.Setup(ctx, SetupSpec{App: app, Run: "x", Link: &bad, Commands: []SetupCommand{{Tool: "artisan", Args: []string{"about"}}}}); err == nil {
+			t.Errorf("link %+v was accepted", bad)
+		}
+	}
+}
+
+func TestLinkCatcher(t *testing.T) {
+	catch := func(spec LinkSpec, writes ...string) (string, string) {
+		var out bytes.Buffer
+		c := &linkCatcher{w: &out, spec: spec}
+		for _, w := range writes {
+			if n, err := c.Write([]byte(w)); err != nil || n != len(w) {
+				t.Fatalf("write = %d %v", n, err)
+			}
+		}
+		if err := c.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		return c.link, out.String()
+	}
+	shop := LinkSpec{Hosts: []string{"shop.example", "www.shop.example"}}
+
+	// The last address on the site wins; every one of them is hidden.
+	link, out := catch(shop, "Admin: https://shop.example/admin\nFinish: https://www.shop.example/setup/abc123?t=9.\n")
+	if link != "https://www.shop.example/setup/abc123?t=9" || out != "Admin: https://shop.example/••••••\nFinish: https://www.shop.example/••••••.\n" {
+		t.Fatalf("link %q, out %q", link, out)
+	}
+	// The home page is not a link to finish anything, and another host is never taken.
+	link, out = catch(shop, "Store https://shop.example/ is ready, docs at https://docs.example/setup/x and https://shop.example.evil.test/setup/y\n")
+	if link != "" || !strings.Contains(out, "https://docs.example/setup/x") || !strings.Contains(out, "https://shop.example.evil.test/setup/y") {
+		t.Fatalf("link %q, out %q", link, out)
+	}
+	// Credentials in an address and other schemes are not taken either.
+	if link, _ = catch(shop, "https://user:pw@shop.example/setup/x ftp://shop.example/setup/x\n"); link != "" {
+		t.Fatalf("link %q", link)
+	}
+	// A path the template names narrows the choice.
+	link, out = catch(LinkSpec{Hosts: shop.Hosts, Prefix: "/setup"}, "https://shop.example/setup/abc\nhttps://shop.example/admin/login\n")
+	if link != "https://shop.example/setup/abc" || !strings.Contains(out, "https://shop.example/admin/login") {
+		t.Fatalf("link %q, out %q", link, out)
+	}
+	// An address cut in two by the command's writes is still found, and
+	// output without a line break is not lost.
+	link, out = catch(shop, "Open (https://shop.exa", "mple/kurulum?token=Zx9)", " now")
+	if link != "https://shop.example/kurulum?token=Zx9" || out != "Open (https://shop.example/••••••) now" {
+		t.Fatalf("link %q, out %q", link, out)
+	}
+	// A very long line without a break is passed on rather than kept.
+	long := strings.Repeat("x", 3*maxLinkLine)
+	if _, out = catch(shop, long); out != long {
+		t.Fatalf("out has %d bytes", len(out))
+	}
+}

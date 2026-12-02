@@ -3,6 +3,7 @@ package database
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -681,4 +682,92 @@ func TestReleasesComeFromTheVendorsArchives(t *testing.T) {
 		t.Fatal(err)
 	}
 	contains(t, "mariadb sources", read(t, sim, "/etc/apt/sources.list.d/serfex-mariadb.sources"), "URIs: https://dlm.mariadb.com/repo/mariadb-server/12.3/repo/ubuntu", "Components: main")
+}
+
+func simLocale(t *testing.T, sim *host.Simulator, db string) string {
+	t.Helper()
+	var d simData
+	if err := json.Unmarshal([]byte(read(t, sim, "/var/lib/serfex-sim/databases-postgresql.json")), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d.Locales[db]
+}
+
+func TestAPostgreSQLDatabaseKeepsItsLocale(t *testing.T) {
+	m, sim := newSim(t)
+	ctx := context.Background()
+	for _, p := range []string{MySQL, PostgreSQL} {
+		if _, err := m.Install(ctx, InstallSpec{Product: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.CreateDatabase(ctx, DatabaseSpec{Server: PostgreSQL, Name: "acme_shop", Site: "acme.test", Locale: "tr-TR"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := simLocale(t, sim, "acme_shop"); got != "tr-TR" {
+		t.Fatalf("locale = %q", got)
+	}
+	// A restore drops the database and creates it again: with its locale.
+	if err := m.Load(ctx, PostgreSQL, "acme_shop", "acme.test", "", strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if got := simLocale(t, sim, "acme_shop"); got != "tr-TR" {
+		t.Fatalf("locale after a load = %q", got)
+	}
+	// A copy, or a restore on another server, is told the locale.
+	if err := m.Load(ctx, PostgreSQL, "acme_copy", "acme.test", "tr-TR", strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if got := simLocale(t, sim, "acme_copy"); got != "tr-TR" {
+		t.Fatalf("locale of the copy = %q", got)
+	}
+	// A deleted database's locale is forgotten.
+	if _, err := m.DeleteDatabase(ctx, DeleteSpec{Server: PostgreSQL, Name: "acme_shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Load(ctx, PostgreSQL, "acme_shop", "acme.test", "", strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if got := simLocale(t, sim, "acme_shop"); got != "" {
+		t.Fatalf("locale of a new database = %q", got)
+	}
+
+	if _, err := m.CreateDatabase(ctx, DatabaseSpec{Server: MySQL, Name: "acme_my", Locale: "tr-TR"}); err == nil {
+		t.Error("MySQL took a locale")
+	}
+	for _, bad := range []string{"tr_TR", "tr-TR'; DROP DATABASE x; --", "x", "tr TR", strings.Repeat("a-", 40)} {
+		if _, err := m.CreateDatabase(ctx, DatabaseSpec{Server: PostgreSQL, Name: "acme_bad", Locale: bad}); err == nil {
+			t.Errorf("locale %q was accepted", bad)
+		}
+	}
+}
+
+func TestPostgreSQLCreatesADatabaseWithAnICULocale(t *testing.T) {
+	sim, err := host.NewSimulator(t.TempDir(), "8.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &pgEngine{h: sim}
+	ctx := context.Background()
+	script := func() string {
+		cmds := sim.Commands()
+		return string(cmds[len(cmds)-1].Stdin)
+	}
+	if err := e.createDatabase(ctx, "acme_shop", ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := script(); !strings.Contains(s, `CREATE DATABASE "acme_shop" OWNER "acme_shop-owner" TEMPLATE template0 ENCODING 'UTF8';`) || strings.Contains(s, "icu") {
+		t.Fatalf("script = %s", s)
+	}
+	if err := e.createDatabase(ctx, "acme_shop", "tr-TR"); err != nil {
+		t.Fatal(err)
+	}
+	s := script()
+	// PostgreSQL itself refuses a locale ICU does not know.
+	if !strings.Contains(s, `TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'tr-TR';`) || !strings.Contains(s, "set_config('icu_validation_level', 'error', false)") {
+		t.Fatalf("script = %s", s)
+	}
+	if strings.Index(s, "icu_validation_level") > strings.Index(s, "CREATE DATABASE") {
+		t.Fatalf("the locale is checked after the database is created: %s", s)
+	}
 }

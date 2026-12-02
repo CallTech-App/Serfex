@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,10 @@ import (
 // "composer create-project" write a small Laravel application, Artisan's
 // down and up switch maintenance mode, and the panel's probe script
 // answers from the application's .serfex-sim directory.
+
+// SimSetupPending marks, inside a simulated application, that its own
+// installer ran and its setup waits to be finished in a browser.
+const SimSetupPending = "storage/framework/setup-pending"
 
 var phpBinary = regexp.MustCompile(`^php[5-9]\.[0-9]{1,2}$`)
 
@@ -458,6 +463,23 @@ func (s *Simulator) php(c Command, cwd string, env map[string]string) (string, e
 		return "", nil
 	}
 	down := s.Path(filepath.Join(cwd, "storage/framework/down"))
+	if strings.HasSuffix(args[1], ":install") {
+		// An application's own installer: its setup is finished in a
+		// browser, at an address it prints.
+		domain := "localhost"
+		if parts := strings.Split(cwd, "/"); len(parts) > 4 && parts[1] == "home" && parts[3] == "web" {
+			domain = parts[4]
+		}
+		sum := sha256.Sum256([]byte(domain))
+		pending := s.Path(filepath.Join(cwd, SimSetupPending))
+		if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(pending, nil, 0o644); err != nil {
+			return "", err
+		}
+		return "   INFO  Application installed.\n\n  Finish the setup in your browser:\n  https://" + domain + "/setup/" + hex.EncodeToString(sum[:12]) + "\n", nil
+	}
 	switch args[1] {
 	case "down":
 		state := map[string]any{"except": []string{}, "retry": nil, "secret": nil, "status": 503}

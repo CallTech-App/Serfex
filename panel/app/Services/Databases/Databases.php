@@ -74,13 +74,18 @@ class Databases
      * it when $userName is given, or access for existing users. Throws
      * AgentException when the server refuses; nothing is kept then.
      *
+     * A PostgreSQL database takes $locale, the ICU locale its text is
+     * compared and sorted by ("tr-TR"); without one it gets the server's
+     * own. The database remembers it, for its copies and restores.
+     *
      * @param  array<int, string>  $existing  database_user id => access
      */
-    public function create(Site $site, string $server, string $name, ?string $userName = null, ?string $password = null, string $access = 'all', array $existing = []): Database
+    public function create(Site $site, string $server, string $name, ?string $userName = null, ?string $password = null, string $access = 'all', array $existing = [], ?string $locale = null): Database
     {
         $account = $site->systemUser;
-        $this->agent->call('db.database.create', ['server' => $server, 'name' => $name, 'site' => $site->domain], config('serfex.agent.job_timeout'));
-        $database = Database::create(['server' => $server, 'name' => $name, 'system_user_id' => $account->id, 'site_id' => $site->id]);
+        $locale = $server === DatabaseServers::POSTGRESQL && filled($locale) ? $locale : null;
+        $this->agent->call('db.database.create', ['server' => $server, 'name' => $name, 'site' => $site->domain] + ($locale !== null ? ['locale' => $locale] : []), config('serfex.agent.job_timeout'));
+        $database = Database::create(['server' => $server, 'name' => $name, 'system_user_id' => $account->id, 'site_id' => $site->id, 'locale' => $locale]);
         Quotas::forget();
 
         try {

@@ -20,7 +20,8 @@ use Illuminate\Support\Str;
     'package_asset', 'package_url', 'latest_version', 'latest_commit', 'latest_package', 'checked_at', 'check_error',
     'php_version', 'database', 'frontend', 'package_manager', 'worker', 'scheduler', 'env_template', 'fields', 'setup_commands',
     'create_admin', 'admin_command', 'migrate', 'hooks', 'update_maintenance', 'update_backup', 'update_rollback',
-    'customers_can_install', 'health_path', 'version_file'])]
+    'customers_can_install', 'health_path', 'version_file',
+    'pg_locale', 'allow_functions', 'mailbox', 'browser_setup', 'setup_link_path', 'setup_link_mail'])]
 class AppTemplate extends Model
 {
     public const SOURCES = ['git', 'package'];
@@ -33,6 +34,15 @@ class AppTemplate extends Model
 
     /** Questions asked at install, at most. */
     public const MAX_FIELDS = 10;
+
+    /** An ICU locale as PostgreSQL takes it: "tr-TR", "en-US", "und". */
+    public const LOCALE_PATTERN = '/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,8}$/';
+
+    /** The mailbox a template opens unless it names another. */
+    public const DEFAULT_MAILBOX = 'noreply';
+
+    /** The start of the path of a link that finishes a setup: "/setup". */
+    public const LINK_PATH_PATTERN = '~^/[^\s"\'<>?#]{0,199}$~';
 
     protected $hidden = ['env_template'];
 
@@ -49,6 +59,9 @@ class AppTemplate extends Model
         'update_backup' => true,
         'update_rollback' => true,
         'customers_can_install' => false,
+        'allow_functions' => false,
+        'browser_setup' => false,
+        'setup_link_mail' => false,
         'health_path' => '/up',
         'version_file' => 'VERSION',
         'fields' => '[]',
@@ -73,6 +86,9 @@ class AppTemplate extends Model
             'update_backup' => 'boolean',
             'update_rollback' => 'boolean',
             'customers_can_install' => 'boolean',
+            'allow_functions' => 'boolean',
+            'browser_setup' => 'boolean',
+            'setup_link_mail' => 'boolean',
         ];
     }
 
@@ -100,6 +116,15 @@ class AppTemplate extends Model
     public function isPackage(): bool
     {
         return $this->source === 'package';
+    }
+
+    /**
+     * The ICU locale new installs create their PostgreSQL database in, or
+     * null for the server's own (and for every other database).
+     */
+    public function databaseLocale(): ?string
+    {
+        return $this->database === 'postgresql' && filled($this->pg_locale) ? $this->pg_locale : null;
     }
 
     /**

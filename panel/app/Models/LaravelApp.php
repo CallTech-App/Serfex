@@ -25,7 +25,8 @@ use Illuminate\Support\Str;
     'preview_of_id', 'previews_enabled', 'preview_database', 'preview_seed', 'preview_env', 'preview_limit',
     'maintenance_mode', 'maintenance_on', 'maintenance_allow', 'maintenance_html',
     'backup_schedule', 'backup_time', 'backup_keep', 'backup_before_deploy', 'database_id', 'redis_port', 'redis_password', 'redis_memory_mb',
-    'git_account_id', 'remote_repository', 'remote_key_id', 'remote_hook_id', 'app_template_id', 'template_version', 'template_setup', 'watch'])]
+    'git_account_id', 'remote_repository', 'remote_key_id', 'remote_hook_id', 'app_template_id', 'template_version', 'template_setup', 'watch',
+    'setup_pending_at', 'setup_link', 'setup_link_at', 'setup_link_sent_at', 'granted_functions'])]
 class LaravelApp extends Model
 {
     /** @use HasFactory<LaravelAppFactory> */
@@ -36,7 +37,7 @@ class LaravelApp extends Model
     /** Where the live release of an application Serfex deploys is. */
     public const MANAGED_PATH = 'laravel/current';
 
-    protected $hidden = ['install_env', 'deploy_key', 'webhook_token', 'redis_password', 'template_setup'];
+    protected $hidden = ['install_env', 'deploy_key', 'webhook_token', 'redis_password', 'template_setup', 'setup_link'];
 
     protected $attributes = [
         'status' => 'installing',
@@ -93,6 +94,11 @@ class LaravelApp extends Model
             'redis_password' => 'encrypted',
             'template_setup' => 'encrypted:array',
             'watch' => 'array',
+            'setup_pending_at' => 'datetime',
+            'setup_link' => 'encrypted',
+            'setup_link_at' => 'datetime',
+            'setup_link_sent_at' => 'datetime',
+            'granted_functions' => 'boolean',
         ];
     }
 

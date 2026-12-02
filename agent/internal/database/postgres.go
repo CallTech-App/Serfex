@@ -51,7 +51,10 @@ func (e *pgEngine) exists(ctx context.Context, query string) (bool, error) {
 	return strings.TrimSpace(out) == "1", err
 }
 
-func (e *pgEngine) createDatabase(ctx context.Context, name string) error {
+// createDatabase creates name from template0, in UTF-8. With locale its
+// text is compared and sorted by ICU's rules for that locale ("tr-TR")
+// instead of the cluster's own locale.
+func (e *pgEngine) createDatabase(ctx context.Context, name, locale string) error {
 	owner := ownerRole(name)
 	var b strings.Builder
 	found, err := e.exists(ctx, "SELECT 1 FROM pg_roles WHERE rolname = "+pgString(owner)+";")
@@ -65,7 +68,15 @@ func (e *pgEngine) createDatabase(ctx context.Context, name string) error {
 		return err
 	}
 	if !found {
-		fmt.Fprintf(&b, "CREATE DATABASE %s OWNER %s TEMPLATE template0 ENCODING 'UTF8';\n", pgIdent(name), pgIdent(owner))
+		with := ""
+		if locale != "" {
+			// PostgreSQL only warns about a locale ICU does not know and
+			// then sorts by ICU's root rules; make it refuse instead (the
+			// setting exists from PostgreSQL 16 on).
+			b.WriteString("SELECT set_config('icu_validation_level', 'error', false) FROM pg_settings WHERE name = 'icu_validation_level';\n")
+			with = " LOCALE_PROVIDER icu ICU_LOCALE " + pgString(locale)
+		}
+		fmt.Fprintf(&b, "CREATE DATABASE %s OWNER %s TEMPLATE template0 ENCODING 'UTF8'%s;\n", pgIdent(name), pgIdent(owner), with)
 	}
 	fmt.Fprintf(&b, "REVOKE ALL ON DATABASE %s FROM PUBLIC;\nGRANT CONNECT, TEMPORARY ON DATABASE %s TO %s;\n", pgIdent(name), pgIdent(name), pgIdent(owner))
 	_, err = e.exec(ctx, "postgres", b.String())

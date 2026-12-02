@@ -61,7 +61,7 @@ func (e *mysqlEngine) mariadb(ctx context.Context) bool {
 	return strings.Contains(strings.ToLower(v), "mariadb")
 }
 
-func (e *mysqlEngine) createDatabase(ctx context.Context, name string) error {
+func (e *mysqlEngine) createDatabase(ctx context.Context, name, _ string) error {
 	_, err := e.exec(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", name))
 	return err
 }
