@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Security\LoginLog;
+use App\Services\Security\RememberedBrowsers;
 use App\Services\Security\TwoFactor;
 use App\Services\Setup\FirstRun;
 use App\Support\Impersonation;
@@ -19,7 +20,8 @@ use Illuminate\View\View;
 /**
  * Signing in: e-mail and password, then the authenticator app's code for
  * accounts with two-step login. Failures are limited per account and per
- * address, and logged for Fail2ban.
+ * address, and logged for Fail2ban. A ticked "Beni hatırla" remembers
+ * the browser once the whole sign-in is through (RememberedBrowsers).
  */
 class LoginController extends Controller
 {
@@ -29,12 +31,12 @@ class LoginController extends Controller
     /** How long the second step may wait after the password. */
     private const CHALLENGE_MINUTES = 10;
 
-    public function create(FirstRun $firstRun): View
+    public function create(FirstRun $firstRun, RememberedBrowsers $browsers): View
     {
-        return view('auth.login', ['needsSetup' => $firstRun->needsAdministrator()]);
+        return view('auth.login', ['needsSetup' => $firstRun->needsAdministrator(), 'rememberDays' => $browsers->days()]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, RememberedBrowsers $browsers): RedirectResponse
     {
         $credentials = $request->validate([
             'email' => ['required', 'string', 'email'],
@@ -78,7 +80,7 @@ class LoginController extends Controller
 
             return redirect()->route('login.two-factor');
         }
-        Auth::guard('web')->login($user, $request->boolean('remember'));
+        $this->signIn($user, $request, $request->boolean('remember'), $browsers);
 
         return $this->home($user);
     }
@@ -96,7 +98,7 @@ class LoginController extends Controller
         return view('auth.two-factor');
     }
 
-    public function verify(Request $request, TwoFactor $twoFactor): RedirectResponse
+    public function verify(Request $request, TwoFactor $twoFactor, RememberedBrowsers $browsers): RedirectResponse
     {
         $user = $this->pending($request);
         if ($user === null) {
@@ -116,10 +118,22 @@ class LoginController extends Controller
         }
         RateLimiter::clear($key);
         $remember = (bool) $request->session()->pull('login.two_factor')['remember'];
-        Auth::guard('web')->login($user, $remember);
+        $this->signIn($user, $request, $remember, $browsers);
         $request->session()->regenerate();
 
         return $this->home($user);
+    }
+
+    /**
+     * Signs the browser in (the session gets a new id) and, when asked,
+     * remembers it. Laravel's own remember cookie is never used.
+     */
+    private function signIn(User $user, Request $request, bool $remember, RememberedBrowsers $browsers): void
+    {
+        Auth::guard('web')->login($user);
+        if ($remember) {
+            $browsers->remember($user, $request);
+        }
     }
 
     /**
@@ -151,8 +165,11 @@ class LoginController extends Controller
         return $user?->hasTwoFactor() ? $user : null;
     }
 
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request, RememberedBrowsers $browsers): RedirectResponse
     {
+        // Signing out forgets this browser; the account's other browsers
+        // stay as they are (Hesap güvenliği closes those).
+        $browsers->forgetCurrent($request);
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

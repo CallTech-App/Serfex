@@ -103,6 +103,21 @@
                         @error('sessionMinutes') <p class="mt-1.5 text-[13px] text-crit">{{ $message }}</p> @enderror
                     </div>
                 </div>
+                <div class="{{ $row }}">
+                    <label for="remember" class="sm:pt-2">{{ __('Beni hatırla süresi') }}</label>
+                    <div>
+                        <select id="remember" wire:model="rememberDays" class="{{ $field }} sm:w-40 {{ $errors->has('rememberDays') ? 'border-crit' : 'border-line' }}">
+                            @foreach (\App\Services\Settings\PanelSettings::REMEMBER_CHOICES as $days)
+                                <option value="{{ $days }}">{{ $days === 0 ? __('Kapalı') : __(':count gün', ['count' => $days]) }}</option>
+                            @endforeach
+                        </select>
+                        @error('rememberDays')
+                            <p class="mt-1.5 text-[13px] text-crit">{{ $message }}</p>
+                        @else
+                            <p class="mt-1.5 text-2xs text-muted">{{ __('Giriş ekranında “Beni hatırla” işaretlenen tarayıcıya bu süre boyunca parola sorulmaz. Süre girişten sayılır, kullandıkça uzamaz. Kapalı seçilirse kutu giriş ekranından kalkar ve hatırlanan tarayıcılar unutulur.') }}</p>
+                        @enderror
+                    </div>
+                </div>
             </div>
             <div class="mt-5">
                 <button type="submit" wire:loading.attr="disabled" class="h-9 rounded-md bg-accent px-3.5 font-medium text-accent-fg hover:brightness-110 disabled:opacity-50">{{ __('Kaydet') }}</button>

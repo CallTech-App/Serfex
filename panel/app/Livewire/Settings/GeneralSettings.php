@@ -19,7 +19,8 @@ use Livewire\Component;
 
 /**
  * Araçlar ve Ayarlar → Genel: the panel's address, port, time zone,
- * language and session length, and the panel's own certificate.
+ * language, session length and how long "Beni hatırla" lasts, and the
+ * panel's own certificate.
  */
 #[Layout('components.layouts.app')]
 #[Title('Genel ayarlar · Serfex')]
@@ -33,6 +34,9 @@ class GeneralSettings extends Component
     public string $locale = '';
 
     public string $sessionMinutes = '';
+
+    /** Days a browser that ticked "Beni hatırla" is remembered for; 0 is off. */
+    public string $rememberDays = '';
 
     public bool $changingPort = false;
 
@@ -52,6 +56,7 @@ class GeneralSettings extends Component
         $this->timezone = $settings->timezone();
         $this->locale = $settings->locale();
         $this->sessionMinutes = (string) $settings->sessionMinutes();
+        $this->rememberDays = (string) $settings->rememberDays();
     }
 
     public function save(PanelSettings $settings, Certificates $certificates): void
@@ -68,10 +73,11 @@ class GeneralSettings extends Component
             'timezone' => ['required', 'string', 'max:64', fn ($attr, $value, $fail) => in_array($value, timezone_identifiers_list(), true) ? null : $fail(__('Listeden bir saat dilimi seçin.'))],
             'locale' => ['required', Rule::in(array_keys(Locales::all()))],
             'sessionMinutes' => ['required', 'integer', 'min:15', 'max:10080'],
+            'rememberDays' => ['required', Rule::in(array_map('strval', PanelSettings::REMEMBER_CHOICES))],
         ], [
             'sessionMinutes.min' => __('Oturum süresi en az 15 dakika olabilir.'),
             'sessionMinutes.max' => __('Oturum süresi en fazla 7 gün (10080 dakika) olabilir.'),
-        ], ['hostname' => __('panel adresi'), 'timezone' => __('saat dilimi'), 'locale' => __('dil'), 'sessionMinutes' => __('oturum süresi')]);
+        ], ['hostname' => __('panel adresi'), 'timezone' => __('saat dilimi'), 'locale' => __('dil'), 'sessionMinutes' => __('oturum süresi'), 'rememberDays' => __('beni hatırla süresi')]);
 
         $previous = $this->current($settings);
         if ($this->timezone !== $previous['timezone']) {
@@ -84,6 +90,9 @@ class GeneralSettings extends Component
             }
         }
         $settings->setSessionMinutes((int) $this->sessionMinutes);
+        if ((int) $this->rememberDays !== $previous['remember']) {
+            $settings->setRememberDays((int) $this->rememberDays);
+        }
         $settings->setLocale($this->locale);
         Setting::put('panel.hostname', $this->hostname ?: null);
 
@@ -108,7 +117,7 @@ class GeneralSettings extends Component
     }
 
     /**
-     * @param  array{hostname: ?string, timezone: string, locale?: string, session: int}  $previous
+     * @param  array{hostname: ?string, timezone: string, locale?: string, session: int, remember?: int}  $previous
      */
     public function undoSave(PanelSettings $settings, array $previous): void
     {
@@ -123,6 +132,11 @@ class GeneralSettings extends Component
             }
         }
         $settings->setSessionMinutes(max(15, min(10080, (int) ($previous['session'] ?? PanelSettings::DEFAULT_SESSION_MINUTES))));
+        // Browsers a shorter length made the panel forget stay forgotten.
+        $remember = (int) ($previous['remember'] ?? $settings->rememberDays());
+        if (in_array($remember, PanelSettings::REMEMBER_CHOICES, true) && $remember !== $settings->rememberDays()) {
+            $settings->setRememberDays($remember);
+        }
         if (Locales::supports($previous['locale'] ?? null)) {
             $settings->setLocale($previous['locale']);
         }
@@ -288,7 +302,7 @@ class GeneralSettings extends Component
     }
 
     /**
-     * @return array{hostname: ?string, timezone: string, locale: string, session: int}
+     * @return array{hostname: ?string, timezone: string, locale: string, session: int, remember: int}
      */
     private function current(PanelSettings $settings): array
     {
@@ -297,6 +311,7 @@ class GeneralSettings extends Component
             'timezone' => $settings->timezone(),
             'locale' => $settings->locale(),
             'session' => $settings->sessionMinutes(),
+            'remember' => $settings->rememberDays(),
         ];
     }
 

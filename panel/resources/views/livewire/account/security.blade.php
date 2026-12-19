@@ -82,15 +82,20 @@
                                         <x-status-badge :status="new Badge(__('Bu tarayıcı'), 'info')" />
                                     @else
                                         <span class="num text-2xs text-muted">{{ $s['last']->timezone($tz)->diffForHumans() }}</span>
-                                        <button type="button" wire:click="revoke(@js($s['id']))" class="ml-auto text-[13px] text-muted hover:text-fg">{{ __('Oturumu kapat') }}</button>
                                     @endif
+                                    @if ($s['remembered'])
+                                        <span class="text-2xs text-muted">{{ __(':date tarihine kadar hatırlanıyor', ['date' => \App\Support\When::date($s['remembered'])]) }}</span>
+                                    @endif
+                                    @unless ($s['current'])
+                                        <button type="button" wire:click="revoke(@js($s['id']))" class="ml-auto text-[13px] text-muted hover:text-fg">{{ __('Oturumu kapat') }}</button>
+                                    @endunless
                                 </li>
                             @endforeach
                         </ul>
                         @if (count($sessions) > 1)
                             <button type="button" wire:click="revokeOthers" class="{{ $btn }} mt-3"><x-icon name="log-out" />{{ __('Diğer bütün oturumları kapat') }}</button>
                         @endif
-                        <p class="mt-2 text-2xs text-muted">{{ __('Tanımadığınız bir oturum görürseniz kapatın ve parolanızı değiştirin.') }}</p>
+                        <p class="mt-2 text-2xs text-muted">{{ __('Tanımadığınız bir oturum görürseniz kapatın ve parolanızı değiştirin.') }} {{ __('Kapatılan tarayıcı hatırlanıyorsa unutulur ve yeniden parola ister.') }}</p>
                     @endif
                 </div>
             </div>

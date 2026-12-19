@@ -5,6 +5,7 @@ namespace App\Livewire\Account;
 use App\Livewire\Attributes\ForEveryAccount;
 use App\Models\ApiKey;
 use App\Services\Security\PasswordReset;
+use App\Services\Security\RememberedBrowsers;
 use App\Services\Security\Sessions;
 use App\Services\Security\TwoFactor;
 use App\Services\Settings\ApiKeys;
@@ -15,7 +16,6 @@ use App\Support\When;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -51,10 +51,11 @@ class AccountSecurity extends Component
     }
 
     /**
-     * Sets a new password and closes the account's other browser sessions;
-     * this one stays signed in. The person is told by mail.
+     * Sets a new password, closes the account's other browser sessions and
+     * forgets its other remembered browsers; this one stays signed in and,
+     * if it was, remembered. The person is told by mail.
      */
-    public function changePassword(PasswordReset $resets, Sessions $sessions, OutgoingMail $mail): void
+    public function changePassword(PasswordReset $resets, Sessions $sessions, RememberedBrowsers $browsers, OutgoingMail $mail): void
     {
         $user = auth()->user();
         $this->resetValidation();
@@ -72,8 +73,9 @@ class AccountSecurity extends Component
             'newPassword' => ['required', 'string', 'confirmed', 'max:128', Password::min($resets->minLength($user)), 'different:currentPassword'],
         ], ['newPassword.different' => __('Yeni parola şimdikinden farklı olmalı.')], ['newPassword' => __('yeni parola')]);
 
-        $user->forceFill(['password' => $this->newPassword, 'remember_token' => Str::random(60)])->save();
-        $closed = $sessions->revokeOthers($user, session()->getId());
+        $user->forceFill(['password' => $this->newPassword])->save();
+        $closed = $sessions->revokeOthers($user, session()->getId(), $browsers->currentId());
+        $browsers->keepThroughPasswordChange($user);
         $this->changingPassword = false;
         $this->currentPassword = $this->newPassword = $this->newPassword_confirmation = '';
         if ($mail->problem() === null) {
@@ -116,7 +118,11 @@ class AccountSecurity extends Component
         $this->settingUp = true;
     }
 
-    public function confirmSetup(TwoFactor $twoFactor): void
+    /**
+     * Turns two-step login on. Browsers remembered before it, other than
+     * this one, are forgotten: they never gave a code.
+     */
+    public function confirmSetup(TwoFactor $twoFactor, RememberedBrowsers $browsers): void
     {
         $user = auth()->user();
         if ($this->secret === null || $user->hasTwoFactor()) {
@@ -133,6 +139,7 @@ class AccountSecurity extends Component
         $this->secret = null;
         $this->code = '';
         $this->recoveryCodes = array_map([TwoFactor::class, 'format'], $codes);
+        $browsers->forgetOthers($user, $browsers->currentId());
         session()->forget('two_factor_required');
     }
 
@@ -212,9 +219,9 @@ class AccountSecurity extends Component
         return ApiKey::where('user_id', auth()->id())->where('kind', ApiKey::CLI)->usable();
     }
 
-    public function revokeOthers(Sessions $sessions): void
+    public function revokeOthers(Sessions $sessions, RememberedBrowsers $browsers): void
     {
-        $n = $sessions->revokeOthers(auth()->user(), session()->getId());
+        $n = $sessions->revokeOthers(auth()->user(), session()->getId(), $browsers->currentId());
         $this->dispatch('toast', message: $n ? __(':n oturum kapatıldı.', ['n' => $n]) : __('Başka oturum yok.'));
     }
 

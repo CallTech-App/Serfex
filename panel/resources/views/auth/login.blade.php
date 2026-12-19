@@ -46,10 +46,12 @@
                             <p class="mt-1.5 text-[13px] text-crit">{{ $message }}</p>
                         @enderror
                     </div>
-                    <label class="flex items-center gap-2 text-[13px]">
-                        <input type="checkbox" name="remember" value="1" class="size-4 accent-accent">
-                        {{ __('Beni hatırla') }}
-                    </label>
+                    @if ($rememberDays > 0)
+                        <label class="flex items-center gap-2 text-[13px]">
+                            <input type="checkbox" name="remember" value="1" class="size-4 accent-accent">
+                            {{ __('Bu tarayıcıda :count gün beni hatırla', ['count' => $rememberDays]) }}
+                        </label>
+                    @endif
                 </div>
                 <div class="border-t border-line px-5 py-3">
                     <button type="submit" class="h-9 w-full rounded-md bg-accent px-3.5 text-[13.5px] font-medium text-accent-fg hover:brightness-110">{{ __('Giriş yap') }}</button>

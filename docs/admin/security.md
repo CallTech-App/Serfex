@@ -210,6 +210,13 @@ setting. Findings can be ignored and reopen if they are seen again.
   for everyone (customers and Laravel team members too). Anyone can turn it on
   for their own account under Account security. An administrator can reset
   it for someone who lost their phone and recovery codes.
+- **Remember me**: a browser that ticked it at sign-in is not asked for the
+  password, or the two-step code, for 30 days from that sign-in (Settings →
+  General changes the length or turns it off). Each browser is remembered on
+  its own. Signing its session out under Account security, signing out on
+  it, a new password, or removing or suspending the account ends it; turning
+  two-step verification on forgets every other browser. A sign-in from a
+  remembered browser is written to the Activity log.
 - **Panel sign-in**: 5 tries per account per minute, 30 failures per address
   per 10 minutes. Fail2ban's `serfex-panel` jail closes the panel port for an
   hour to an address with 10 failures in 15 minutes.
