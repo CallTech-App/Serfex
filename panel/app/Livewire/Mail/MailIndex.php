@@ -78,7 +78,7 @@ class MailIndex extends Component
             'domain' => [
                 'required',
                 fn ($attr, $value, $fail) => Hostnames::isValidDomain($value) ? null : $fail(__('Geçerli bir alan adı girin, örneğin ornek.com.tr.')),
-                Rule::unique('mail_domains', 'name')->where('status', '!=', MailDomainStatus::Deleting->value),
+                Rule::unique('mail_domains', 'name')->whereNot('status', MailDomainStatus::Deleting->value),
                 fn ($attr, $value, $fail) => auth()->user()->is_admin || $this->candidates(withTaken: true)->contains($value)
                     ? null : $fail(__('E-postayı yalnızca kendi sitelerinizin alan adları için açabilirsiniz.')),
                 fn ($attr, $value, $fail) => $value === app(MailSettings::class)->hostname()

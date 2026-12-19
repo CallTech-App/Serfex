@@ -123,6 +123,28 @@ class MailPagesTest extends TestCase
         Livewire::test(MailIndex::class)->set('domain', 'olmaz')->call('enable')->assertHasErrors('domain');
     }
 
+    public function test_turns_mail_on_again_while_a_domain_is_being_removed(): void
+    {
+        $domain = $this->domain();
+        $mailbox = Mailbox::factory()->for($domain, 'domain')->create(['name' => 'siparis']);
+        app(MailDomains::class)->disable($domain);
+        $this->assertSame(MailDomainStatus::Deleting, $domain->refresh()->status);
+
+        Livewire::test(MailIndex::class)
+            ->call('openEnable')
+            ->set('domain', 'kahve.com.tr')
+            ->call('enable')
+            ->assertHasNoErrors()
+            ->assertSet('enabling', false)
+            ->assertDispatched('toast', message: 'kahve.com.tr için e-posta yeniden açıldı; posta kutuları geri geldi.');
+
+        $this->assertSame(MailDomainStatus::Syncing, $domain->refresh()->status);
+        $this->assertNull($domain->disabled_at);
+        $this->assertSame(1, MailDomain::where('name', 'kahve.com.tr')->count());
+        $this->assertTrue($mailbox->fresh()->exists);
+        Queue::assertPushed(SyncMailDomain::class);
+    }
+
     public function test_site_page_link_opens_the_form_prefilled(): void
     {
         $this->get('/mail?ac=kahve.com.tr')->assertOk();
