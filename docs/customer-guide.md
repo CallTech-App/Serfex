@@ -25,7 +25,9 @@ Next to it, **Account security** lets you:
 - turn on **two-step verification** with an authenticator app (Google
   Authenticator, Microsoft Authenticator, 1Password, Bitwarden…) and keep the
   recovery codes somewhere safe;
-- see and sign out your open sessions and command line sign-ins.
+- see and sign out your open sessions and command line sign-ins. A browser
+  that ticked **Remember me** at sign-in is listed with the day it stops
+  being remembered; signing it out makes it ask for your password again.
 
 ## Overview and usage
 

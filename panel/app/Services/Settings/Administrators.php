@@ -5,6 +5,7 @@ namespace App\Services\Settings;
 use App\Http\Controllers\Auth\InvitationController;
 use App\Jobs\PurgeAdministrator;
 use App\Models\User;
+use App\Services\Security\RememberedBrowsers;
 use App\Support\Locales;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -85,8 +86,9 @@ class Administrators
      */
     public function remove(User $admin): void
     {
-        $admin->forceFill(['removed_at' => now(), 'remember_token' => Str::random(60)])->save();
+        $admin->forceFill(['removed_at' => now()])->save();
         DB::table('sessions')->where('user_id', $admin->id)->delete();
+        app(RememberedBrowsers::class)->forgetOthers($admin, null);
         PurgeAdministrator::dispatch($admin->id)->delay(now()->addMinutes(self::UNDO_MINUTES));
     }
 

@@ -9,6 +9,7 @@ use App\Services\Agent\AgentClient;
 use App\Services\Agent\AgentException;
 use App\Services\Databases\DatabaseServers;
 use App\Services\Security\Firewall;
+use App\Services\Security\RememberedBrowsers;
 use App\Support\Locales;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -16,7 +17,8 @@ use Throwable;
 
 /**
  * Araçlar ve Ayarlar → Genel and Sunucu: the panel's time zone, session
- * length and port, and the server's name and time zone.
+ * length, how long "Beni hatırla" lasts and port, and the server's name
+ * and time zone.
  *
  * The time zone is one setting for the server (timedatectl, so cron and
  * logs agree) and the panel (times shown, schedules such as the 03:00
@@ -33,6 +35,12 @@ class PanelSettings
 
     /** Minutes without activity before a sign-in ends. */
     public const DEFAULT_SESSION_MINUTES = 120;
+
+    /** Days a browser that ticked "Beni hatırla" is let in without the password. */
+    public const DEFAULT_REMEMBER_DAYS = 30;
+
+    /** What "Beni hatırla süresi" offers; 0 takes the box off the sign-in page. */
+    public const REMEMBER_CHOICES = [0, 1, 7, 30, 90];
 
     /** How long a port change waits to be confirmed from the new port. */
     public const CONFIRM_MINUTES = 10;
@@ -116,6 +124,27 @@ class PanelSettings
     {
         Setting::put('panel.session_minutes', $minutes);
         $this->forget();
+    }
+
+    /**
+     * Days a remembered browser is let in for, counted from its sign-in;
+     * 0 when "Beni hatırla" is turned off.
+     */
+    public function rememberDays(): int
+    {
+        $days = Setting::get('panel.remember_days');
+
+        return $days === null ? self::DEFAULT_REMEMBER_DAYS : max(0, (int) $days);
+    }
+
+    /**
+     * A shorter length also shortens the browsers remembered so far, and
+     * 0 forgets them all; a longer one counts from the next sign-in.
+     */
+    public function setRememberDays(int $days): void
+    {
+        Setting::put('panel.remember_days', $days);
+        app(RememberedBrowsers::class)->limitTo($days);
     }
 
     /**

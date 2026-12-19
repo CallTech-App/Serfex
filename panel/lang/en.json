@@ -876,7 +876,6 @@
     "Bellek": "Memory",
     "Bellek sınırı": "Memory limit",
     "Bellek sınırı en az 64 MB olmalı.": "The memory limit must be at least 64 MB.",
-    "Beni hatırla": "Remember me",
     "Beş alanlı bir cron zamanı yazın: dakika saat gün ay haftanın-günü, örneğin 30 2 * * *.": "Write a five-field cron schedule: minute hour day month weekday, for example 30 2 * * *.",
     "Bildirim ayarları kaydedildi.": "Notification settings saved.",
     "Bildirim ayarlarındaki değişiklik geri alındı.": "The change to the notification settings was undone.",
@@ -6556,5 +6555,12 @@
     "komut çalıştırma izni": "permission to run commands",
     "posta kutusu": "mailbox",
     "posta kutusu adı": "mailbox name",
-    "tr-TR, en-US ya da und gibi bir ICU yereli yazın.": "Type an ICU locale such as tr-TR, en-US or und."
+    "tr-TR, en-US ya da und gibi bir ICU yereli yazın.": "Type an ICU locale such as tr-TR, en-US or und.",
+    "Bu tarayıcıda :count gün beni hatırla": "Remember me on this browser for :count day|Remember me on this browser for :count days",
+    "Beni hatırla süresi": "Remember me for",
+    "beni hatırla süresi": "remember me length",
+    "Giriş ekranında “Beni hatırla” işaretlenen tarayıcıya bu süre boyunca parola sorulmaz. Süre girişten sayılır, kullandıkça uzamaz. Kapalı seçilirse kutu giriş ekranından kalkar ve hatırlanan tarayıcılar unutulur.": "A browser that ticks “Remember me” on the sign-in page is not asked for the password for this long. The time counts from the sign-in and does not grow with use. Off takes the box off the sign-in page and forgets the browsers remembered so far.",
+    ":date tarihine kadar hatırlanıyor": "Remembered until :date",
+    "Kapatılan tarayıcı hatırlanıyorsa unutulur ve yeniden parola ister.": "A remembered browser you sign out is forgotten and asks for the password again.",
+    "Hatırlanan tarayıcıyla yeniden giriş yaptı.": "Signed in again from a remembered browser."
 }

@@ -124,7 +124,7 @@ class PasswordReset
      */
     public function reset(User $user, string $password, ?string $ip): void
     {
-        $user->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
+        $user->forceFill(['password' => $password])->save();
         $this->broker()->deleteToken($user);
         app(Sessions::class)->revokeOthers($user, null);
         AuditLog::record(__('Parolasını sıfırlama bağlantısıyla değiştirdi.'), $user, extra: $this->where());

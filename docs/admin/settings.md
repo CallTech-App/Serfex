@@ -15,6 +15,12 @@
 - **Language**: the default for the panel and notifications. Everyone can
   choose their own under Account details.
 - **Session length**: 120 minutes without activity.
+- **Remember me for**: how long a browser that ticked **Remember me** on the
+  sign-in page is let in without the password: 30 days unless you choose 1, 7
+  or 90 days, or Off (the box then leaves the sign-in page and the browsers
+  remembered so far are forgotten). The days count from that sign-in and do
+  not grow with use; the session length does not apply to a remembered
+  browser. A shorter value also shortens the browsers already remembered.
 
 ## Server
 
@@ -136,6 +142,8 @@ doesn't arrive (often a missing PTR record, which the page then names),
 `sudo serfex change-email <old> <new>` on the server changes it at once.
 
 **Account security** has the password change (the other sessions are signed
-out and a notice is mailed), two-step verification with recovery codes, open
-sessions, and the command line sign-ins of this account (each can be signed
-out).
+out, the other remembered browsers are forgotten and a notice is mailed),
+two-step verification with recovery codes, open sessions with the browsers
+that are remembered and until when, and the command line sign-ins of this
+account (each can be signed out; signing a session out also forgets its
+browser, which then asks for the password again).

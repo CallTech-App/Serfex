@@ -26,6 +26,8 @@ Yanındaki **Hesap güvenliği** sayfasında:
   1Password, Bitwarden…) **iki adımlı doğrulamayı** açıp kurtarma kodlarını
   güvenli bir yere kaydedebilir;
 - açık oturumlarınızı ve komut satırı girişlerinizi görüp kapatabilirsiniz.
+  Girişte **Beni hatırla** işaretlenen tarayıcı, hatırlanacağı son günle
+  birlikte listelenir; oturumunu kapattığınızda yeniden parola ister.
 
 ## Genel bakış ve kullanım
 
